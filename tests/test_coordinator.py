@@ -183,6 +183,24 @@ def _make_token_manager(token="fresh_token", refresh="fresh_refresh"):
     return token_manager
 
 
+def _make_rotating_token_manager(entry, token="rotated_token", refresh="rotated"):
+    """A token owner in sync with the entry whose refresh rotates the pair.
+
+    As at runtime: setup stores the client's pair on the entry before any
+    coordinator exists, and only a refresh changes it.
+    """
+    token_manager = _make_token_manager(
+        token=entry.data[CONF_TOKEN], refresh=entry.data[CONF_REFRESH]
+    )
+
+    async def _rotate(*, force=False):
+        token_manager.token = token
+        token_manager.refresh_token = refresh
+
+    token_manager.get_token = AsyncMock(side_effect=_rotate)
+    return token_manager
+
+
 def _make_bacon_coordinator(
     hass,
     entry,
@@ -955,7 +973,7 @@ async def test_bacon_ensure_connected_forces_refresh_and_retries_once(
     client.async_connect = AsyncMock(
         side_effect=[MqttNotAuthorizedError("Not authorized"), None]
     )
-    token_manager = _make_token_manager(token="rotated_token")
+    token_manager = _make_rotating_token_manager(entry)
     coordinator = _make_bacon_coordinator(
         hass,
         entry,
@@ -1106,7 +1124,7 @@ async def test_bacon_scheduled_reconnect_rotates_and_rearms(hass, entry, firmwar
     """The scheduled job forces a rotation, reconnects and re-arms itself."""
     entry.add_to_hass(hass)
     client = _make_bacon_client(expires_in=BACON_RECONNECT_MARGIN / 2, connected=True)
-    token_manager = _make_token_manager(token="rotated_token")
+    token_manager = _make_rotating_token_manager(entry)
     coordinator = _make_bacon_coordinator(
         hass,
         entry,
@@ -1715,7 +1733,7 @@ async def test_stored_tokens_win_when_both_sides_rotated(
 async def test_rejected_refresh_token_is_not_resent_every_poll(
     hass, entry, bhc, device, firmware, freezer
 ):
-    """A dead refresh token waits an hour; a reauth's new one is used at once."""
+    """A dead refresh token is not resent; a reauth's new one is used at once."""
     entry.add_to_hass(hass)
     bhc.token = "mock_token"
     bhc.refresh_token = "mock_refresh"
@@ -1728,10 +1746,13 @@ async def test_rejected_refresh_token_is_not_resent_every_poll(
             await coordinator._async_update_data()
     assert bhc.get_token.await_count == 1
 
-    freezer.tick(timedelta(minutes=61))
+    # A rejected refresh token stays rejected: no retry, however long it waits,
+    # while the reauth keeps being offered.
+    freezer.tick(timedelta(hours=6))
     with pytest.raises(UpdateFailed):
         await coordinator._async_update_data()
-    assert bhc.get_token.await_count == 2
+    assert bhc.get_token.await_count == 1
+    assert entry.async_start_reauth.call_count == 6
 
     hass.config_entries.async_update_entry(
         entry, data={**entry.data, CONF_TOKEN: "reauth_token", CONF_REFRESH: "reauth"}

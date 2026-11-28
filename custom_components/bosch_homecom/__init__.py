@@ -222,9 +222,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             "from the LAN until you re-authenticate"
         )
 
-    coordinator_options = ConnectionOptions(
-        token=bhc.token, refresh_token=bhc.refresh_token, brand=brand
-    )
+    # Every pointt client shares the setup client's options, so a rotation by
+    # the auth provider reaches all token readers at once, including the bacon
+    # heartbeat and AC history, which read the setup client's token. A copy
+    # here kept those on the setup-time access token until it expired.
+    coordinator_options = options
     if token != bhc.token or refresh != bhc.refresh_token:
         new_data = dict(entry.data)
         new_data[CONF_TOKEN] = bhc.token

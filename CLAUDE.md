@@ -42,6 +42,7 @@ The REST coordinator classes (`Generic`, `Rac`, `K40`, `Wddw2`, `Icom`, `Rrc2`, 
 - Store `self.bhc` (API client), `self.unique_id`, `self.device`, `self.entry`, `self.auth_provider`
 - `_async_update_data()` refreshes tokens (if `auth_provider`), calls `self.bhc.async_update()`, returns typed data object
 - Token refresh persists to config entry via `hass.config_entries.async_update_entry()`
+- The config entry is the source of truth for the OAuth pair (`_EntryTokenSync`, #247): the auth provider (pointt `bhc` or bacon `token_manager`) adopts a pair another writer stored before refreshing, saves only its own rotation, and parks a rejected refresh token until the entry changes (no resend; the reauth is re-offered each poll). All pointt clients share the setup client's `ConnectionOptions`, so the bacon heartbeat and AC history see every rotation. Scenario tests against a fake SingleKey: `tests/test_auth_tokens.py`
 - Catches `ApiError`, `InvalidSensorDataError`, `RetryError`, `NotRespondingError` -> `UpdateFailed`; `AuthFailedError` triggers reauth
 - Up to `MAX_CLOUD_FAILURES_HELD` consecutive failed refreshes are served from the last good data (`_hold_last_data`) before entities go unavailable; never on the first refresh
 - K40 with local access: a failed token refresh starts the reauth but still reads the gateway (`_overlay_local` merges its payloads over the cloud data); cloud-only values are held for `MAX_CLOUD_FAILURES_WITH_LOCAL` polls. Without the cloud at startup, `_local_only_devices` builds the gateways from the entry

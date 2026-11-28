@@ -13,24 +13,26 @@ access token has expired, and it keeps the scenarios deterministic.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 from unittest.mock import AsyncMock, Mock
 
 from aiohttp import ClientResponseError
 from homeassistant.const import CONF_TOKEN, CONF_USERNAME
 from homeassistant.helpers.update_coordinator import UpdateFailed
-from homecom_alt import ConnectionOptions, HomeComK40, HomeComRac
+from homecom_alt import ConnectionOptions, HomeComAlt, HomeComK40, HomeComRac
 from homecom_alt.const import OAUTH_DOMAIN, OAUTH_ENDPOINT
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.bosch_homecom.const import CONF_DEVICES, CONF_REFRESH, DOMAIN
 from custom_components.bosch_homecom.coordinator import (
+    BoschComModuleCoordinatorBaconRac,
     BoschComModuleCoordinatorK40,
     BoschComModuleCoordinatorRac,
 )
 
-from .test_coordinator import _make_rac_data
+from .test_coordinator import _make_bacon_client, _make_rac_data
 
 FIRMWARE = {"value": "1.0.0"}
 TOKEN_URL = OAUTH_DOMAIN + OAUTH_ENDPOINT
@@ -342,7 +344,11 @@ async def test_change2_rejected_refresh_recovers_from_a_reauth_without_reload(
 async def test_change3_rejected_token_is_not_resent_every_poll(
     hass, entry, singlekey, freezer
 ):
-    """Five polls after a rejection send the dead token once, reauth once."""
+    """Five polls after a rejection send the dead token once.
+
+    Each poll still asks for the reauth (Home Assistant ignores that while a
+    reauth flow is in progress), so a dismissed flow comes back.
+    """
     (provider,) = _coordinators(hass, entry, singlekey)
     singlekey.spend(entry.data[CONF_REFRESH])
 
@@ -351,23 +357,25 @@ async def test_change3_rejected_token_is_not_resent_every_poll(
         freezer.tick(timedelta(minutes=1))
 
     assert len(singlekey.requests) == 1
-    entry.async_start_reauth.assert_called_once()
+    assert entry.async_start_reauth.call_count == 5  # noqa: PLR2004
 
 
-async def test_change3_rejected_token_is_retried_after_an_hour(
+async def test_change3_rejected_token_stays_parked_until_the_entry_changes(
     hass, entry, singlekey, freezer
 ):
-    """The parked token is tried again once the retry interval has passed."""
+    """A rejected refresh token stays rejected: it is never sent again.
+
+    (#247 first retried it hourly; SingleKey answers invalid_grant every time.)
+    """
     (provider,) = _coordinators(hass, entry, singlekey)
     singlekey.spend(entry.data[CONF_REFRESH])
     assert await _poll(provider) == "Re-authentication required"
 
-    freezer.tick(timedelta(minutes=59))
-    await _poll(provider)
+    for _ in range(3):
+        freezer.tick(timedelta(hours=2))
+        assert await _poll(provider) == "Re-authentication required"
+
     assert len(singlekey.requests) == 1
-    freezer.tick(timedelta(minutes=2))
-    await _poll(provider)
-    assert len(singlekey.requests) == 2  # noqa: PLR2004
 
 
 async def test_change3_reauth_while_parked_is_used_at_once(
@@ -398,3 +406,65 @@ async def test_change3_timeout_is_not_parked(hass, entry, singlekey, freezer):
 
     assert await _poll(provider) == "ok"
     assert len(singlekey.requests) == 2  # noqa: PLR2004
+
+
+# --- bacon: the same entry sync for the MQTT token owner -------------------------
+
+
+def _bacon_owner(hass, entry, singlekey):
+    """A bacon-only account: the bacon coordinator owns the token refresh."""
+    options = ConnectionOptions(
+        token=entry.data[CONF_TOKEN], refresh_token=entry.data[CONF_REFRESH]
+    )
+    token_manager = HomeComAlt(singlekey, options, True)
+    return BoschComModuleCoordinatorBaconRac(
+        hass,
+        Mock(),
+        {"deviceId": "86DM-1", "deviceType": "bacon_rac"},
+        FIRMWARE,
+        entry,
+        _make_bacon_client(),
+        token_manager,
+        asyncio.Lock(),
+        True,
+    )
+
+
+async def test_bacon_rotation_is_persisted(hass, entry, singlekey):
+    """Baseline: the MQTT token owner's refresh is stored on the entry."""
+    owner = _bacon_owner(hass, entry, singlekey)
+
+    token = await owner._async_session_token()
+
+    assert token == entry.data[CONF_TOKEN]
+    assert entry.data[CONF_REFRESH] in singlekey.valid
+
+
+async def test_bacon_refresh_uses_the_pair_another_writer_stored(
+    hass, entry, singlekey
+):
+    """As change 1, for the bacon token owner (MQTT session)."""
+    owner = _bacon_owner(hass, entry, singlekey)
+    singlekey.spend(entry.data[CONF_REFRESH])
+    newer = singlekey.issue()
+    _store(hass, entry, newer)
+
+    await owner._async_session_token()
+
+    assert singlekey.requests == [newer[1]]
+    assert entry.data[CONF_REFRESH] in singlekey.valid
+    entry.async_start_reauth.assert_not_called()
+
+
+async def test_bacon_rotation_racing_a_reauth_keeps_the_reauth_pair(
+    hass, entry, singlekey
+):
+    """As change 2, for the bacon token owner."""
+    owner = _bacon_owner(hass, entry, singlekey)
+    reauth = singlekey.issue()
+    singlekey.during_request = lambda: _store(hass, entry, reauth)
+
+    await owner._async_session_token()
+
+    assert _stored(entry) == reauth
+    assert (owner.token_manager.token, owner.token_manager.refresh_token) == reauth

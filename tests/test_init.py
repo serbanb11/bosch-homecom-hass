@@ -9,11 +9,11 @@ from unittest.mock import AsyncMock, Mock, patch
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_CODE, CONF_TOKEN, CONF_USERNAME
 from homeassistant.core import Context
-from homeassistant.exceptions import Unauthorized, UnknownUser
+from homeassistant.exceptions import ConfigEntryNotReady, Unauthorized, UnknownUser
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-from homecom_alt import BaconMqttClient, BHCDeviceRac, NotRespondingError
+from homecom_alt import BaconMqttClient, BHCDeviceRac, HomeComAlt, NotRespondingError
 import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -80,16 +80,20 @@ async def test_entry_setup_unload(hass, entry, devices, sensor_data):
         switch_programs=sensor_data["switch_programs"],
     )
 
-    with patch(
-        "custom_components.bosch_homecom.HomeComRac.async_update",
-        new_callable=AsyncMock,
-        return_value=rac_data,
-    ), patch(
-        "custom_components.bosch_homecom.HomeComRac.get_token",
-        new_callable=AsyncMock,
-    ), patch(
-        "custom_components.bosch_homecom.HomeComAlt.create", new_callable=AsyncMock
-    ) as mock_create:
+    with (
+        patch(
+            "custom_components.bosch_homecom.HomeComRac.async_update",
+            new_callable=AsyncMock,
+            return_value=rac_data,
+        ),
+        patch(
+            "custom_components.bosch_homecom.HomeComRac.get_token",
+            new_callable=AsyncMock,
+        ),
+        patch(
+            "custom_components.bosch_homecom.HomeComAlt.create", new_callable=AsyncMock
+        ) as mock_create,
+    ):
         # Mock the BHC instance returned by HomeComAlt.create
         mock_bhc = AsyncMock()
         mock_bhc.refresh_token = "mock_refresh"
@@ -171,15 +175,19 @@ async def test_setup_survives_one_unreachable_device(hass, sensor_data):
             raise NotRespondingError(f"RAC {device_id}: standardFunctions returned 406")
         return _rac_data(sensor_data, device_id)
 
-    with patch(
-        "custom_components.bosch_homecom.HomeComRac.async_update",
-        new=AsyncMock(side_effect=update),
-    ), patch(
-        "custom_components.bosch_homecom.HomeComRac.get_token",
-        new_callable=AsyncMock,
-    ), patch(
-        "custom_components.bosch_homecom.HomeComAlt.create", new_callable=AsyncMock
-    ) as mock_create:
+    with (
+        patch(
+            "custom_components.bosch_homecom.HomeComRac.async_update",
+            new=AsyncMock(side_effect=update),
+        ),
+        patch(
+            "custom_components.bosch_homecom.HomeComRac.get_token",
+            new_callable=AsyncMock,
+        ),
+        patch(
+            "custom_components.bosch_homecom.HomeComAlt.create", new_callable=AsyncMock
+        ) as mock_create,
+    ):
         _mock_bhc(mock_create)
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -211,15 +219,19 @@ async def test_setup_retries_when_every_device_is_unreachable(hass):
     entry = _two_rac_entry()
     entry.add_to_hass(hass)
 
-    with patch(
-        "custom_components.bosch_homecom.HomeComRac.async_update",
-        new=AsyncMock(side_effect=NotRespondingError("offline")),
-    ), patch(
-        "custom_components.bosch_homecom.HomeComRac.get_token",
-        new_callable=AsyncMock,
-    ), patch(
-        "custom_components.bosch_homecom.HomeComAlt.create", new_callable=AsyncMock
-    ) as mock_create:
+    with (
+        patch(
+            "custom_components.bosch_homecom.HomeComRac.async_update",
+            new=AsyncMock(side_effect=NotRespondingError("offline")),
+        ),
+        patch(
+            "custom_components.bosch_homecom.HomeComRac.get_token",
+            new_callable=AsyncMock,
+        ),
+        patch(
+            "custom_components.bosch_homecom.HomeComAlt.create", new_callable=AsyncMock
+        ) as mock_create,
+    ):
         _mock_bhc(mock_create)
         assert not await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -428,3 +440,92 @@ async def test_debug_services_allow_admin(hass, hass_admin_user):
     )
 
     assert result == {"reported": {"opMode": "cool"}, "desired": None}
+
+
+async def test_mixed_account_bacon_token_readers_follow_the_rotation(hass, sensor_data):
+    """The bacon heartbeat and coordinators read the token the provider rotates.
+
+    On an account with pointt devices the first pointt coordinator owns the
+    refresh, through the options its clients share. The bacon heartbeat and the
+    bacon coordinators (AC history) read the token of the setup client instead;
+    that client had its own copy of the options and kept the setup-time access
+    token until it expired.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="test-user",
+        unique_id="test-user",
+        data={
+            CONF_DEVICES: {"123_rac": True, "86DM-1_bacon_rac": True},
+            CONF_REFRESH: "mock_refresh",
+            CONF_TOKEN: "mock_token",
+            CONF_USERNAME: "test-user",
+        },
+    )
+    entry.add_to_hass(hass)
+    bacon_client = Mock()
+    bacon_client.async_connect = AsyncMock()
+    bacon_client.async_disconnect = AsyncMock()
+
+    with (
+        patch(
+            "custom_components.bosch_homecom.HomeComAlt.async_get_devices",
+            new=AsyncMock(return_value=[{"deviceId": "123", "deviceType": "rac"}]),
+        ),
+        patch(
+            "custom_components.bosch_homecom.HomeComAlt.async_get_firmware",
+            new=AsyncMock(return_value={"value": "1.0.0"}),
+        ),
+        patch(
+            "custom_components.bosch_homecom.HomeComRac.get_token",
+            new_callable=AsyncMock,
+        ),
+        patch(
+            "custom_components.bosch_homecom.HomeComRac.async_update",
+            new=AsyncMock(return_value=_rac_data(sensor_data, "123")),
+        ),
+        patch(
+            "custom_components.bosch_homecom.async_get_bacon_devices",
+            new=AsyncMock(
+                return_value=[{"deviceId": "86DM-1", "deviceType": "bacon_rac"}]
+            ),
+        ),
+        patch(
+            "custom_components.bosch_homecom.BaconMqttClient",
+            return_value=bacon_client,
+        ),
+        patch("custom_components.bosch_homecom.decode_jwt_sub", return_value="sub"),
+        patch(
+            "custom_components.bosch_homecom._async_bacon_device_type",
+            new=AsyncMock(return_value="bacon_rac"),
+        ),
+        patch(
+            "custom_components.bosch_homecom.async_start_bacon_heartbeat"
+        ) as heartbeat,
+        patch(
+            "custom_components.bosch_homecom.BoschComModuleCoordinatorBaconRac"
+        ) as bacon_coordinator,
+    ):
+        # Keep the bacon device out of the platforms: it is skipped as
+        # not ready and only its constructor arguments matter here.
+        bacon_coordinator.return_value.async_config_entry_first_refresh = AsyncMock(
+            side_effect=ConfigEntryNotReady("not under test")
+        )
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        provider = entry.runtime_data[0]
+        assert provider.auth_provider
+        heartbeat_tokens = heartbeat.call_args.args[3]
+        bacon_tokens = bacon_coordinator.call_args.args[6]
+        assert isinstance(heartbeat_tokens, HomeComAlt)
+
+        # The pointt auth provider rotates the pair, as a refresh does.
+        provider.bhc.token = "rotated_token"
+        provider.bhc.refresh_token = "rotated_refresh"
+
+        assert heartbeat_tokens.token == "rotated_token"
+        assert bacon_tokens.token == "rotated_token"
+
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
