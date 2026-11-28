@@ -40,6 +40,7 @@ from homecom_alt import (
     ConnectionOptions,
     HomeComAlt,
     HomeComBaconAp,
+    HomeComBaconDh,
     HomeComBaconRac,
     HomeComCommodule,
     HomeComGeneric,
@@ -61,6 +62,7 @@ import voluptuous as vol
 from .const import (
     BACON_AP_TYPE,
     BACON_DEVICE_TYPES,
+    BACON_DH_TYPE,
     BACON_PRESENCE_HEARTBEAT,
     BACON_RAC_TYPE,
     CAPTURE_RAW_DEFAULT_SECONDS,
@@ -96,12 +98,19 @@ PLATFORMS: list[Platform] = [
     Platform.BUTTON,
     Platform.CLIMATE,
     Platform.FAN,
+    Platform.HUMIDIFIER,
     Platform.NUMBER,
     Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
     Platform.WATER_HEATER,
 ]
+
+# The library facade per resolved bacon type; anything else is driven as an AC.
+_BACON_FACADES: dict[str, type[HomeComBaconRac]] = {
+    BACON_AP_TYPE: HomeComBaconAp,
+    BACON_DH_TYPE: HomeComBaconDh,
+}
 
 _LOGGER = logging.getLogger(__name__)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -411,19 +420,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         bacon_auth_provider = len(coordinators) == 0
         for device in bacon_devices:
             # Discovery only returns serials (every bacon device is selected
-            # as "{serial}_bacon_rac"); whether this one is an AC or an air
-            # purifier is told from what it publishes after the connect (#203).
+            # as "{serial}_bacon_rac"); whether this one is an AC, an air
+            # purifier (#203) or a dehumidifier (#248) is told from what it
+            # publishes after the connect.
             device = {
                 **device,
                 "deviceType": await _async_bacon_device_type(
                     bacon_client, device["deviceId"]
                 ),
             }
-            facade = (
-                HomeComBaconAp
-                if device["deviceType"] == BACON_AP_TYPE
-                else HomeComBaconRac
-            )
+            facade = _BACON_FACADES.get(device["deviceType"], HomeComBaconRac)
             coordinators.append(
                 BoschComModuleCoordinatorBaconRac(
                     hass,
@@ -478,8 +484,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # the coordinator stores it on device_info once the first state arrives.
         if c.device["deviceType"] in BACON_DEVICE_TYPES:
             dev_name = c.device_info.get("name") or dev_name
-        if c.device["deviceType"] == BACON_AP_TYPE:
-            _async_remove_misfiled_ap_entities(entity_registry, c)
+        if c.device["deviceType"] in _MISFILED_BACON_ENTITIES:
+            _async_remove_misfiled_bacon_entities(entity_registry, c)
         device_registry.async_get_or_create(
             config_entry_id=entry.entry_id,
             identifiers={(DOMAIN, c.device["deviceId"])},
@@ -634,41 +640,46 @@ def _resolve_dhw_target(hass: HomeAssistant, entity_id: str):
 
 
 async def _async_bacon_device_type(client: BaconMqttClient, serial: str) -> str:
-    """Resolve a bacon serial to bacon_rac or bacon_ap, defaulting to bacon_rac.
+    """Resolve a bacon serial to its device type, defaulting to bacon_rac.
 
     Classification reads the retained ``topics/info`` and, failing that, the
     ``$package`` and state shadows; a device that answers none of them is set up
-    as the AC it would have been before purifiers were supported, so a flaky
+    as the AC it would have been before other families were supported, so a flaky
     connect never turns a known device into an unknown one.
     """
     try:
         return await async_classify_bacon_device(client, serial)
     except (ApiError, TimeoutError) as err:
         _LOGGER.warning(
-            "Could not tell whether bacon device %s is an AC or an air purifier, "
-            "assuming AC: %s",
+            "Could not tell what kind of bacon device %s is, assuming an AC: %s",
             _mask_serial(serial),
             err,
         )
         return BACON_RAC_TYPE
 
 
-# Entities an air purifier was given while every bacon device was set up as an
-# AC: a climate entity and the AC-only room temperature sensor, both of which
-# only ever showed "unknown" on a purifier (#203).
-_MISFILED_AP_ENTITIES: tuple[tuple[str, str], ...] = (
-    (Platform.CLIMATE, "climate"),
-    (Platform.SENSOR, "room-temperature"),
-)
+# Entities a non-AC bacon device was given while every bacon device was set up
+# as an AC: a climate entity that only ever showed "unknown" (#203, #248), and on
+# a purifier the AC-only room temperature sensor. A dehumidifier keeps
+# room-temperature: it reports roomTemperature, and its own sensor reuses that
+# unique id, so the entity and its history carry over.
+_MISFILED_BACON_ENTITIES: dict[str, tuple[tuple[str, str], ...]] = {
+    BACON_AP_TYPE: (
+        (Platform.CLIMATE, "climate"),
+        (Platform.SENSOR, "room-temperature"),
+    ),
+    BACON_DH_TYPE: ((Platform.CLIMATE, "climate"),),
+}
 
 
 @callback
-def _async_remove_misfiled_ap_entities(
+def _async_remove_misfiled_bacon_entities(
     entity_registry: er.EntityRegistry, coordinator: BoschComModuleCoordinatorBaconRac
 ) -> None:
-    """Drop the AC entities a purifier got before it was recognised as one."""
+    """Drop the AC entities a device got before its real type was recognised."""
+    device_type = coordinator.device["deviceType"]
     sensor = getattr(coordinator.data, "sensor", None) or {}
-    for platform, suffix in _MISFILED_AP_ENTITIES:
+    for platform, suffix in _MISFILED_BACON_ENTITIES.get(device_type, ()):
         if suffix == "room-temperature" and "roomTemperature" in sensor:
             # A purifier model that does report a room temperature keeps it.
             continue
@@ -676,7 +687,7 @@ def _async_remove_misfiled_ap_entities(
             platform, DOMAIN, f"{coordinator.unique_id}-{suffix}"
         )
         if entity_id is not None:
-            _LOGGER.debug("Removing %s: not applicable to an air purifier", entity_id)
+            _LOGGER.debug("Removing %s: not applicable to a %s", entity_id, device_type)
             entity_registry.async_remove(entity_id)
 
 

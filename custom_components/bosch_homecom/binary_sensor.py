@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from functools import partial
 import re
 from typing import Any
 
@@ -15,7 +17,7 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import BACON_DEVICE_TYPES, PRIMARY_PUMP_VOLUME_FLOW
+from .const import BACON_DEVICE_TYPES, BACON_DH_TYPE, PRIMARY_PUMP_VOLUME_FLOW
 from .coordinator import (
     BoschComModuleCoordinatorBaconRac,
     BoschComModuleCoordinatorCommodule,
@@ -105,6 +107,26 @@ async def async_setup_entry(
             # Comfort features are switch entities (see switch.py); only the
             # connectivity sensor lives here.
             entities.append(BoschComBaconOnlineSensor(coordinator=coordinator))
+        if coordinator.data.device["deviceType"] == BACON_DH_TYPE:
+            # Tank and defrost flags exist on every Dry model; the condensate
+            # pump only on units that have one, so that one waits until the
+            # device first reports it.
+            dh_pending: list = []
+            for description in BACON_DH_BINARY_SENSORS:
+                if description.always:
+                    entities.append(
+                        BoschComBaconDhBinarySensor(coordinator, description)
+                    )
+                else:
+                    _add_or_defer(
+                        _bacon_dh_binary_candidate(coordinator, description),
+                        entities,
+                        dh_pending,
+                    )
+            if dh_pending:
+                _add_pending_sensors_later(
+                    coordinator, config_entry, dh_pending, async_add_entities
+                )
     async_add_entities(entities)
     for coordinator, pending in pending_pumps:
 
@@ -463,6 +485,86 @@ class BoschComBaconOnlineSensor(CoordinatorEntity, BinarySensorEntity):
                     attributes["firmware_auto_update"] = auto
                 break
         return attributes
+
+
+# --- Bacon dehumidifier (#248) --------------------------------------------------
+
+
+@dataclass(frozen=True)
+class BaconDhBinarySensorDescription:
+    """A flag on a dehumidifier's push-only ``topics/sensor`` item."""
+
+    field: str
+    translation_key: str
+    unique_suffix: str
+    device_class: BinarySensorDeviceClass
+    # Created at setup; otherwise only once the device first reports the field.
+    always: bool = True
+
+
+BACON_DH_BINARY_SENSORS: tuple[BaconDhBinarySensorDescription, ...] = (
+    BaconDhBinarySensorDescription(
+        field="waterTankFull",
+        translation_key="bacon_water_tank_full",
+        unique_suffix="water-tank-full",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+    ),
+    BaconDhBinarySensorDescription(
+        field="defrostingActive",
+        translation_key="bacon_defrosting",
+        unique_suffix="defrosting",
+        device_class=BinarySensorDeviceClass.RUNNING,
+    ),
+    BaconDhBinarySensorDescription(
+        field="condensatePumpRunning",
+        translation_key="bacon_condensate_pump",
+        unique_suffix="condensate-pump",
+        device_class=BinarySensorDeviceClass.RUNNING,
+        always=False,
+    ),
+)
+
+
+def _bacon_dh_sensor(coordinator: BoschComModuleCoordinatorBaconRac) -> dict:
+    data = coordinator.data
+    return (getattr(data, "sensor", None) if data else None) or {}
+
+
+def _bacon_dh_binary_candidate(
+    coordinator: BoschComModuleCoordinatorBaconRac,
+    description: BaconDhBinarySensorDescription,
+):
+    """Pair a dehumidifier flag's presence check with its builder."""
+    return (
+        lambda: description.field in _bacon_dh_sensor(coordinator),
+        partial(BoschComBaconDhBinarySensor, coordinator, description),
+    )
+
+
+class BoschComBaconDhBinarySensor(CoordinatorEntity, BinarySensorEntity):
+    """Water tank full, defrosting or condensate pump running on a dehumidifier."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+
+    def __init__(
+        self,
+        coordinator: BoschComModuleCoordinatorBaconRac,
+        description: BaconDhBinarySensorDescription,
+    ) -> None:
+        """Initialize binary sensor entity."""
+        super().__init__(coordinator)
+        self._field = description.field
+        self._attr_translation_key = description.translation_key
+        self._attr_device_class = description.device_class
+        self._attr_device_info = coordinator.device_info
+        self._attr_unique_id = f"{coordinator.unique_id}-{description.unique_suffix}"
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return the reported flag, or None before it is known."""
+        value = _bacon_dh_sensor(self.coordinator).get(self._field)
+        return value if isinstance(value, bool) else None
 
 
 # --- icom holiday periods -----------------------------------------------------

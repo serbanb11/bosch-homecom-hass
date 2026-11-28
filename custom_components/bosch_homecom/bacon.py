@@ -1,4 +1,4 @@
-"""Shared helpers for Matter/Bacon (bacon_rac / bacon_ap) entities."""
+"""Shared helpers for Matter/Bacon (bacon_rac / bacon_ap / bacon_dh) entities."""
 
 from __future__ import annotations
 
@@ -54,6 +54,16 @@ _BACON_PM25_UPPER_BOUNDS: tuple[tuple[float, str], ...] = (
 BACON_AP_MODES: list[str] = ["auto", "manual", "silent"]
 BACON_AP_MODE_MANUAL = "manual"
 
+# Dehumidifier (Dry 4000i/6000i/8000i) operating modes, from the HomeCom app's
+# DehumidifierOperationMode; topics/meta's opMode enum wins when it has arrived.
+# "Constant drying" is laundry mode without a timer, not a mode of its own (#248).
+BACON_DH_MODES: list[str] = ["auto", "laundry", "night"]
+BACON_DH_MODE_LAUNDRY = "laundry"
+# humiditySetpoint bounds (%), used until topics/meta says otherwise.
+BACON_DH_HUMIDITY_DEFAULTS: dict[str, int] = {"min": 35, "max": 85, "step": 5}
+# The app's laundry timer picker offers 1..12 hours; 0 is constant drying.
+BACON_DH_LAUNDRY_MAX_HOURS = 12
+
 
 def bacon_meta_state(metadata: dict | None) -> dict:
     """Return the state-field block of a topics/meta payload, or {} if absent.
@@ -69,6 +79,13 @@ def bacon_meta_state(metadata: dict | None) -> dict:
         if node is None:
             return {}
     return node if isinstance(node, dict) else {}
+
+
+def bacon_number(value: Any) -> float | None:
+    """Return a numeric shadow value, or None for missing, bools and strings."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value
 
 
 def humanize_feature(field: str) -> str:

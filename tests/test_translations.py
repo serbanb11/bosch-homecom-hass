@@ -22,6 +22,7 @@ FILE_PLATFORM = {
     "select.py": "select",
     "climate.py": "climate",
     "fan.py": "fan",
+    "humidifier.py": "humidifier",
     "number.py": "number",
     "switch.py": "switch",
     "water_heater.py": "water_heater",

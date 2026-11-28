@@ -833,6 +833,9 @@
           "active": "Active",
           "inactive": "Inactive"
         }
+      },
+      "bacon_laundry_end": {
+        "name": "Laundry timer end"
       }
     },
     "binary_sensor": {
@@ -871,6 +874,15 @@
       },
       "local_thermal_disinfection": {
         "name": "Thermal disinfection"
+      },
+      "bacon_water_tank_full": {
+        "name": "Water tank full"
+      },
+      "bacon_defrosting": {
+        "name": "Defrosting"
+      },
+      "bacon_condensate_pump": {
+        "name": "Condensate pump"
       }
     },
     "number": {
@@ -918,6 +930,9 @@
       },
       "hc_eco": {
         "name": "{circuit} eco setpoint"
+      },
+      "bacon_laundry_timer": {
+        "name": "Laundry timer"
       }
     },
     "button": {
@@ -1025,6 +1040,26 @@
           "bath": "Bath",
           "dish_wash": "Dishwashing",
           "ownprogram": "Own program"
+        }
+      }
+    },
+    "humidifier": {
+      "bacon_dehumidifier": {
+        "name": "Dehumidifier",
+        "state_attributes": {
+          "mode": {
+            "state": {
+              "auto": "Auto",
+              "laundry": "Laundry",
+              "night": "Night"
+            }
+          },
+          "water_tank_full": {
+            "name": "Water tank full"
+          },
+          "defrosting": {
+            "name": "Defrosting"
+          }
         }
       }
     }

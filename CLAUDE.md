@@ -18,6 +18,7 @@ Home Assistant custom component for Bosch HomeCom Easy-connected appliances. Clo
 | `wddw2` | Bosch Water Heater | `BoschComModuleCoordinatorWddw2` | `HomeComWddw2` |
 | `bacon_rac` | Matter-commissioned AC (MQTT shadow) | `BoschComModuleCoordinatorBaconRac` | `HomeComBaconRac` |
 | `bacon_ap` | Matter-commissioned air purifier (Air 4000i) | `BoschComModuleCoordinatorBaconRac` | `HomeComBaconAp` |
+| `bacon_dh` | Matter-commissioned dehumidifier (Dry 4000i/6000i/8000i) | `BoschComModuleCoordinatorBaconRac` | `HomeComBaconDh` |
 
 ## Architecture
 
@@ -30,7 +31,7 @@ Home Assistant custom component for Bosch HomeCom Easy-connected appliances. Clo
 
 ### Platforms
 
-Six entity platforms in `PLATFORMS`: `climate`, `fan`, `select`, `sensor`, `switch`, `water_heater`.
+Entity platforms in `PLATFORMS`: `binary_sensor`, `button`, `climate`, `fan`, `humidifier`, `number`, `select`, `sensor`, `switch`, `water_heater`.
 
 Each platform's `async_setup_entry` iterates coordinators, checks `deviceType`, and creates entities accordingly.
 
@@ -55,7 +56,7 @@ All entities:
 - Use `_attr_translation_key` for names
 - Implement `_handle_coordinator_update()` -> `self.set_attr()` + `self.async_write_ha_state()`
 - Control methods call `self.coordinator.bhc.async_*()` then `self.coordinator.async_request_refresh()`
-- Bacon devices are discovered as bare serials typed `bacon_rac` (entry keys stay `{serial}_bacon_rac`); `__init__.py` resolves the real type after the MQTT connect via `async_classify_bacon_device` (topics/info appliance type → `$package` → state fields) and picks the facade. Shared helpers for bacon entities live in `bacon.py`
+- Bacon devices are discovered as bare serials typed `bacon_rac` (entry keys stay `{serial}_bacon_rac`); `__init__.py` resolves the real type after the MQTT connect via `async_classify_bacon_device` (topics/info appliance type → `$package` → state fields) and picks the facade from `_BACON_FACADES`; `_async_remove_misfiled_bacon_entities` drops the AC entities (climate, and on a purifier room-temperature) a purifier or dehumidifier got before it was recognised. Shared helpers for bacon entities live in `bacon.py`
 - Bacon ACs also read energy totals and the newest extended record from the history service (GraphQL, `homecom_alt.async_get_rac_history`) in a background task every `BACON_HISTORY_INTERVAL`, with the token the MQTT session uses. That read is best effort and must never trigger a token refresh or reauth (#202)
 - Sensors whose data may be absent at setup use the pending pattern in `sensor.py` (`_add_or_defer`, `_add_pending_sensors_later`): built when their data is present, otherwise added by a coordinator listener on the first update that carries it
 
@@ -78,7 +79,8 @@ All entities:
 | `sensor.py` | Notification, DHW, HC, heat source, ventilation, outdoor temp sensors |
 | `select.py` | Airflow, program, DHW mode, HC mode, away/holiday selects |
 | `switch.py` | Plasmacluster air purification (RAC only) |
-| `fan.py` | Ventilation fan (K30/K40/ICOM) |
+| `fan.py` | Ventilation fan (K30/K40/ICOM), bacon air purifier fan |
+| `humidifier.py` | Bacon dehumidifier (`bacon_dh`, #248) |
 | `water_heater.py` | K40 and WDDW2 water heater entities |
 | `diagnostics.py` | Config entry diagnostics |
 | `statistics.py` | K30/K40 `emon/*` energy counters as external long-term statistics (`bosch_homecom:<device id>_<counter>`): backfill from the cloud's hourly/daily/monthly recordings, then hourly appends from the recordings poll, in a background task; zero-only counters are remembered per device in `helpers.storage` (#236) |
@@ -117,7 +119,7 @@ pip install pytest pytest-cov pytest-homeassistant-custom-component coverage ruf
 
 ### Dependencies
 
-- Runtime: `homecom_alt>=1.9.5`
+- Runtime: `homecom_alt>=1.10.0`
 - Test: `pytest`, `pytest-cov`, `pytest-homeassistant-custom-component`, `coverage`, `ruff`, `black`, `isort`
 
 ### Running Tests

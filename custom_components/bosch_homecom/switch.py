@@ -17,7 +17,7 @@ from .bacon import (
     bacon_meta_state,
     humanize_feature,
 )
-from .const import BACON_DEVICE_TYPES, DOMAIN
+from .const import BACON_DEVICE_TYPES, BACON_DH_TYPE, DOMAIN
 from .coordinator import (
     BoschComModuleCoordinatorBaconRac,
     BoschComModuleCoordinatorCommodule,
@@ -769,11 +769,16 @@ class BoschComK40PoolEnabledSwitch(CoordinatorEntity, SwitchEntity):
 # --- Bacon (Matter-commissioned) RAC ------------------------------------------
 
 
+# Dehumidifier fields the HomeCom app shows but never writes.
+BACON_DH_UNVERIFIED_FIELDS = frozenset({"displayEnabled"})
+
+
 class BoschComBaconFeatureSwitch(CoordinatorEntity, SwitchEntity):
     """A togglable ``*Enabled`` field of a bacon device.
 
     Comfort features on a RAC (Ionizer, Boost …); settings on an air purifier
-    (child lock, light ring, display), which sit in the configuration section.
+    (child lock, light ring, display) or a dehumidifier (child lock, display),
+    which sit in the configuration section.
 
     Which features a unit accepts is mode-dependent: topics/meta marks each field
     ``ro`` (read-only) or not for the current mode (see #162). The switch stays
@@ -797,6 +802,14 @@ class BoschComBaconFeatureSwitch(CoordinatorEntity, SwitchEntity):
         key = BACON_FEATURE_KEYS.get(field)
         if field in BACON_CONFIG_FIELDS:
             self._attr_entity_category = BACON_CONFIG_FIELDS[field]
+        device = getattr(coordinator.data, "device", None) or {}
+        if (
+            field in BACON_DH_UNVERIFIED_FIELDS
+            and device.get("deviceType") == BACON_DH_TYPE
+        ):
+            # The app never writes it on a dehumidifier, so whether the unit
+            # accepts it is unconfirmed (#248).
+            self._attr_entity_registry_enabled_default = False
         if key is not None:
             self._attr_translation_key = key
             suffix = key

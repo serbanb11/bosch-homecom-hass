@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import time
 from typing import Any
 
 from homeassistant import config_entries, core
@@ -12,8 +14,13 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .bacon import bacon_meta_state
-from .const import BACON_AP_TYPE
+from .bacon import (
+    BACON_DH_LAUNDRY_MAX_HOURS,
+    BACON_DH_MODE_LAUNDRY,
+    bacon_meta_state,
+    bacon_number,
+)
+from .const import BACON_AP_TYPE, BACON_DH_TYPE
 from .coordinator import (
     BoschComModuleCoordinatorBaconRac,
     BoschComModuleCoordinatorCommodule,
@@ -87,6 +94,8 @@ async def async_setup_entry(
                 for field in BACON_AP_TIMERS
                 if field in reported
             )
+        if coordinator.data.device["deviceType"] == BACON_DH_TYPE:
+            entities.append(BoschComBaconLaundryTimerNumber(coordinator=coordinator))
     # Extra K40/ICOM number entities
     for coordinator in coordinators:
         if isinstance(
@@ -1020,6 +1029,70 @@ class BoschComBaconTimerNumber(
     async def async_set_native_value(self, value: float) -> None:
         """Arm (or with 0, cancel) the timer."""
         await self.coordinator.bhc.async_set_timer(self._field, int(value))
+        await self.coordinator.async_request_refresh()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated data from the coordinator."""
+        self.async_write_ha_state()
+
+
+# --- Bacon (Matter-commissioned) dehumidifier (#248) ---------------------------
+
+
+class BoschComBaconLaundryTimerNumber(
+    CoordinatorEntity[BoschComModuleCoordinatorBaconRac], NumberEntity
+):
+    """The dehumidifier's laundry timer, in hours; 0 is constant drying.
+
+    The shadow holds the end time (``laundryModeTimestamp``, epoch seconds), so
+    the value shown is the whole hours left, rounded up. As in the HomeCom app
+    (1..12 hours, or "constant"), it is only offered in laundry mode.
+    """
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_native_unit_of_measurement = UnitOfTime.HOURS
+    _attr_native_min_value = 0
+    _attr_native_max_value = BACON_DH_LAUNDRY_MAX_HOURS
+    _attr_native_step = 1
+    _attr_mode = NumberMode.BOX
+    _attr_icon = "mdi:timer-outline"
+    _attr_translation_key = "bacon_laundry_timer"
+
+    def __init__(self, coordinator: BoschComModuleCoordinatorBaconRac) -> None:
+        """Initialize the number entity."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.unique_id}-laundry-timer"
+        self._attr_device_info = coordinator.device_info
+
+    @property
+    def _reported(self) -> dict:
+        data = self.coordinator.data
+        return (getattr(data, "reported", None) if data else None) or {}
+
+    @property
+    def available(self) -> bool:
+        """Only in laundry mode, where the app offers the timer."""
+        return (
+            super().available and self._reported.get("opMode") == BACON_DH_MODE_LAUNDRY
+        )
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the hours left on the timer, or 0 for constant drying."""
+        end = bacon_number(self._reported.get("laundryModeTimestamp"))
+        if end is None:
+            return None
+        remaining = end - time.time()
+        if end <= 0 or remaining <= 0:
+            return 0
+        return float(min(BACON_DH_LAUNDRY_MAX_HOURS, math.ceil(remaining / 3600)))
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Arm the timer for that many hours, or with 0 switch to constant."""
+        await self.coordinator.bhc.async_set_laundry_timer(int(value))
         await self.coordinator.async_request_refresh()
 
     @callback

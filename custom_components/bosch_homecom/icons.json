@@ -8,6 +8,15 @@
         "binary_sensor": {
             "wb_network": {
                 "default": "mdi:ethernet"
+            },
+            "bacon_water_tank_full": {
+                "default": "mdi:cup-water"
+            },
+            "bacon_defrosting": {
+                "default": "mdi:snowflake-melt"
+            },
+            "bacon_condensate_pump": {
+                "default": "mdi:pump"
             }
         },
         "number": {
@@ -22,6 +31,9 @@
             },
             "bacon_off_timer": {
                 "default": "mdi:timer-stop-outline"
+            },
+            "bacon_laundry_timer": {
+                "default": "mdi:tshirt-crew-outline"
             }
         },
         "sensor": {
@@ -136,6 +148,11 @@
         "fan": {
             "bacon_air_purifier": {
                 "default": "mdi:air-purifier"
+            }
+        },
+        "humidifier": {
+            "bacon_dehumidifier": {
+                "default": "mdi:air-humidifier"
             }
         }
     }

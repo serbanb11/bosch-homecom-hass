@@ -34,6 +34,7 @@ MODEL = {
     "commodule": "Bosch EV Charger",
     "bacon_rac": "Residential Air Conditioning (Matter)",
     "bacon_ap": "Air purifier (Matter)",
+    "bacon_dh": "Dehumidifier (Matter)",
 }
 
 # Matter/Bacon device types. Discovery types every bacon serial as bacon_rac (the
@@ -41,7 +42,9 @@ MODEL = {
 # "{serial}_bacon_rac"; the real type is resolved after the MQTT connect.
 BACON_RAC_TYPE: Final = "bacon_rac"
 BACON_AP_TYPE: Final = "bacon_ap"
-BACON_DEVICE_TYPES: Final = (BACON_RAC_TYPE, BACON_AP_TYPE)
+# Dehumidifiers (Dry 4000i/6000i/8000i, #248).
+BACON_DH_TYPE: Final = "bacon_dh"
+BACON_DEVICE_TYPES: Final = (BACON_RAC_TYPE, BACON_AP_TYPE, BACON_DH_TYPE)
 
 ATTR_NOTIFICATIONS = "notifications"
 ATTR_FIRMWARE = "fw"

@@ -1624,9 +1624,10 @@ class BoschComModuleCoordinatorCommodule(
 class BoschComModuleCoordinatorBaconRac(DataUpdateCoordinator[BHCDeviceBacon]):
     """Coordinator for a Matter/Bacon-commissioned device (MQTT shadow).
 
-    Serves both bacon families — RAC air conditioners (``bacon_rac``) and air
-    purifiers (``bacon_ap``): the shadow, the push-only topics and the token
-    handling are identical, only ``bhc`` and the entities differ.
+    Serves every bacon family — RAC air conditioners (``bacon_rac``), air
+    purifiers (``bacon_ap``) and dehumidifiers (``bacon_dh``): the shadow, the
+    push-only topics and the token handling are identical, only ``bhc`` and the
+    entities differ.
 
     Unlike the pointt (REST) coordinators these devices push their state over an
     MQTT device-shadow. A single :class:`BaconMqttClient` is shared across all

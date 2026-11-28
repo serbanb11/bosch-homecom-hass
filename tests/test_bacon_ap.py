@@ -15,7 +15,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.bosch_homecom import (
     _async_bacon_device_type,
-    _async_remove_misfiled_ap_entities,
+    _async_remove_misfiled_bacon_entities,
 )
 from custom_components.bosch_homecom.bacon import (
     bacon_air_quality_level,
@@ -144,6 +144,7 @@ def _coordinator(
     coordinator.__class__ = BoschComModuleCoordinatorBaconRac
     coordinator.unique_id = SERIAL
     coordinator.device_info = {"identifiers": {(DOMAIN, SERIAL)}}
+    coordinator.device = {"deviceId": SERIAL, "deviceType": device_type}
     coordinator.data = SimpleNamespace(
         device={"deviceId": SERIAL, "deviceType": device_type},
         firmware="unknown",
@@ -645,7 +646,7 @@ async def test_remove_misfiled_ap_entities(hass):
     registry.async_get_or_create("sensor", DOMAIN, f"{SERIAL}-signal-quality")
     registry.async_get_or_create("climate", DOMAIN, "86DM-OTHER-climate")
 
-    _async_remove_misfiled_ap_entities(registry, _coordinator())
+    _async_remove_misfiled_bacon_entities(registry, _coordinator())
 
     assert registry.async_get_entity_id("climate", DOMAIN, f"{SERIAL}-climate") is None
     assert (
@@ -661,7 +662,7 @@ async def test_remove_misfiled_ap_entities_keeps_a_reported_room_temperature(has
     registry = er.async_get(hass)
     registry.async_get_or_create("sensor", DOMAIN, f"{SERIAL}-room-temperature")
 
-    _async_remove_misfiled_ap_entities(
+    _async_remove_misfiled_bacon_entities(
         registry, _coordinator(sensor={**AP_SENSOR, "roomTemperature": 22})
     )
 

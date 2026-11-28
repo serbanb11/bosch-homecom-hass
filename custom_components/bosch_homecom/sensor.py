@@ -49,6 +49,7 @@ except ImportError:  # Home Assistant cores before UnitOfDensity existed (#203)
 from .const import (
     BACON_AP_TYPE,
     BACON_DEVICE_TYPES,
+    BACON_DH_TYPE,
     BACON_RAC_TYPE,
     BOSCH_SENSOR_DESCRIPTORS,
     DOMAIN,
@@ -193,6 +194,28 @@ async def async_setup_entry(
                 if ap_pending:
                     _add_pending_sensors_later(
                         coordinator, config_entry, ap_pending, async_add_entities
+                    )
+            if device_type == BACON_DH_TYPE:
+                # The dehumidifier's humidity and room temperature use the
+                # purifier's descriptions; room-temperature keeps the unique id
+                # of the sensor the unit got while it was set up as an AC (#248).
+                dh_pending: list[_PendingSensor] = []
+                for description in BACON_DH_SENSORS:
+                    _add_or_defer(
+                        _bacon_ap_sensor_candidate(
+                            coordinator, config_entry, description
+                        ),
+                        entities,
+                        dh_pending,
+                    )
+                _add_or_defer(
+                    _bacon_laundry_end_candidate(coordinator, config_entry),
+                    entities,
+                    dh_pending,
+                )
+                if dh_pending:
+                    _add_pending_sensors_later(
+                        coordinator, config_entry, dh_pending, async_add_entities
                     )
         elif device_type == "wddw2":
             entities.append(
@@ -4935,6 +4958,65 @@ class BoschComBaconApSensor(BoschComSensorBase):
             if level is not None:
                 attrs["level"] = level
         return attrs
+
+
+# Dehumidifier readings on topics/sensor (#248): the same fields as a purifier's.
+BACON_DH_SENSORS: tuple[BaconApSensorDescription, ...] = tuple(
+    description
+    for description in BACON_AP_SENSORS
+    if description.field in ("relHumidity", "roomTemperature")
+)
+
+
+def _bacon_laundry_end_candidate(
+    coordinator: BoschComModuleCoordinatorBaconRac,
+    config_entry: config_entries.ConfigEntry,
+) -> _PendingSensor:
+    """Pair the laundry timer's presence in the state shadow with its builder."""
+
+    def _has_data() -> bool:
+        data = coordinator.data
+        reported = (getattr(data, "reported", None) if data else None) or {}
+        return "laundryModeTimestamp" in reported
+
+    return (
+        _has_data,
+        lambda: BoschComBaconLaundryEndSensor(
+            coordinator=coordinator, config_entry=config_entry
+        ),
+    )
+
+
+class BoschComBaconLaundryEndSensor(BoschComSensorBase):
+    """When a dehumidifier's laundry timer ends (``laundryModeTimestamp``).
+
+    The app sets it to now + the chosen hours and to 0 for constant drying;
+    unknown while no timer is armed.
+    """
+
+    _attr_has_entity_name = True
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, coordinator, config_entry: config_entries.ConfigEntry) -> None:
+        """Initialize the entity."""
+        super().__init__(
+            coordinator=coordinator,
+            config_entry=config_entry,
+            unique_id=f"{coordinator.unique_id}-laundry-end",
+            icon="mdi:timer-sand",
+        )
+        self._attr_translation_key = "bacon_laundry_end"
+        self._attr_should_poll = False
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return the end of the armed laundry timer."""
+        data = self.coordinator.data
+        reported = (getattr(data, "reported", None) if data else None) or {}
+        value = reported.get("laundryModeTimestamp")
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+            return None
+        return datetime.fromtimestamp(value, timezone.utc)
 
 
 # --- Bacon AC: energy totals and extended readings (history service, #202) ---
