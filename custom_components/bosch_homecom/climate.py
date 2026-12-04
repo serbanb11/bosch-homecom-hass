@@ -449,6 +449,16 @@ class BoschComK40Climate(CoordinatorEntity, ClimateTemperatureCompat, ClimateEnt
             await self.coordinator.async_set_temporary_room_setpoint(
                 self.field, temperature
             )
+        elif (
+            isinstance(self.coordinator, BoschComModuleCoordinatorK40)
+            and not self._is_manual()
+        ):
+            # K40 in auto: manualRoomSetpoint 404s on the cloud, so writing it
+            # raised HTTP 500. temporaryRoomSetpoint is the same resource the
+            # Bosch app uses and keeps the schedule.
+            await self.coordinator.bhc.async_set_hc_temporary_room_setpoint(
+                self.coordinator.unique_id, self.field, temperature
+            )
         else:
             await self.coordinator.bhc.async_set_hc_manual_room_setpoint(
                 self.coordinator.unique_id, self.field, temperature
