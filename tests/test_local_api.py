@@ -756,6 +756,41 @@ async def test_coordinator_both_transports_ok(hass, entry, device, firmware):
 
 
 @pytest.mark.asyncio
+async def test_local_path_fetches_hc2_when_reported(hass, entry, device, firmware):
+    """The local-first path fetches hc2 for a gateway that reports it.
+
+    Regression guard: the local path bypasses the mixin's _async_update_data,
+    so it must publish the fresh payload before the gated HC-tune fetch or hc2
+    is skipped and its entities never get created.
+    """
+    entry.add_to_hass(hass)
+    coordinator, bhc = _coordinator(hass, entry, device, firmware)
+    cloud = replace(
+        _cloud_device(),
+        heating_circuits=[
+            {"id": "/heatingCircuits/hc1"},
+            {"id": "/heatingCircuits/hc2"},
+        ],
+    )
+    coordinator.local_first.async_update = AsyncMock(
+        return_value=K40Update(
+            local=_local_device(), cloud=cloud, source="both", local_healthy=True
+        )
+    )
+
+    await coordinator._async_update_data()
+
+    assert [c.args[1] for c in bhc.async_get_hc_max_flow_temp.await_args_list] == [
+        "hc1",
+        "hc2",
+    ]
+    assert [c.args[1] for c in bhc.async_get_hc_control_type.await_args_list] == [
+        "hc1",
+        "hc2",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_cloud_outage_holds_last_data_while_local_alive(
     hass, entry, device, firmware
 ):

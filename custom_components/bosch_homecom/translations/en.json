@@ -288,6 +288,9 @@
       },
       "hc_switch_program": {
         "name": "{circuit} switch program"
+      },
+      "hc2_control_type": {
+        "name": "HC2 control type"
       }
     },
     "sensor": {
@@ -932,6 +935,18 @@
       },
       "bacon_laundry_timer": {
         "name": "Laundry timer"
+      },
+      "hc2_max_flow_temp": {
+        "name": "HC2 max flow temperature"
+      },
+      "hc2_suwi_threshold": {
+        "name": "HC2 summer/winter threshold"
+      },
+      "hc2_comfort2": {
+        "name": "HC2 comfort setpoint"
+      },
+      "hc2_eco": {
+        "name": "HC2 eco setpoint"
       }
     },
     "button": {

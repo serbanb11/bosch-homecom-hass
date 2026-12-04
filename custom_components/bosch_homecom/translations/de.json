@@ -288,6 +288,9 @@
       "hc1_control_type": {
         "name": "Heizkreis 1 Regelungsart"
       },
+      "hc2_control_type": {
+        "name": "Heizkreis 2 Regelungsart"
+      },
       "hc_switch_program": {
         "name": "{circuit} Schaltprogramm"
       }
@@ -913,6 +916,18 @@
       },
       "hc1_eco": {
         "name": "Heizkreis 1 Eco-Sollwert"
+      },
+      "hc2_max_flow_temp": {
+        "name": "Heizkreis 2 max. Vorlauftemperatur"
+      },
+      "hc2_suwi_threshold": {
+        "name": "Heizkreis 2 Sommer/Winter-Schwelle"
+      },
+      "hc2_comfort2": {
+        "name": "Heizkreis 2 Komfort-Sollwert"
+      },
+      "hc2_eco": {
+        "name": "Heizkreis 2 Eco-Sollwert"
       },
       "hc1_heat_curve_min": {
         "name": "Heizkreis 1 Heizkurve Fußpunkt"

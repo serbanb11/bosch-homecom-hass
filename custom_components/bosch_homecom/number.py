@@ -878,6 +878,10 @@ _HC_TUNE_NUMBER_STEPS: dict[str, float] = {
     "hc1_eco": 0.5,
     "hc1_heat_curve_min": 1.0,
     "hc1_heat_curve_max": 1.0,
+    "hc2_max_flow_temp": 1.0,
+    "hc2_suwi_threshold": 1.0,
+    "hc2_comfort2": 0.5,
+    "hc2_eco": 0.5,
 }
 
 

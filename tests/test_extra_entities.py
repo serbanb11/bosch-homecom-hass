@@ -35,7 +35,7 @@ from custom_components.bosch_homecom.number import (
 from custom_components.bosch_homecom.select import (
     BoschComK40ExtraSelect,
     BoschComK40HcControlTypeSelect,
-    _build_k40_hc_control_type_select,
+    _build_k40_hc_control_type_selects,
 )
 from custom_components.bosch_homecom.sensor import (
     COMPRESSOR_STATUS_OPTIONS,
@@ -1273,14 +1273,14 @@ async def test_hc_tune_number_set_value():
 def test_hc_control_type_select_needs_device_options(data):
     """No select unless the device lists the control types it accepts."""
     coordinator = _mock_coordinator(extra_data={"hc1_control_type": data})
-    assert _build_k40_hc_control_type_select(coordinator) == []
+    assert _build_k40_hc_control_type_selects(coordinator) == []
 
 
 @pytest.mark.asyncio
 async def test_hc_control_type_select():
     """The options are the device's own and a choice writes through."""
     coordinator = _mock_coordinator(extra_data={"hc1_control_type": CONTROL_TYPE})
-    [select] = _build_k40_hc_control_type_select(coordinator)
+    [select] = _build_k40_hc_control_type_selects(coordinator)
     assert isinstance(select, BoschComK40HcControlTypeSelect)
 
     assert select.options == ["wdcsimplified", "wdcoptimized"]
@@ -1290,3 +1290,100 @@ async def test_hc_control_type_select():
     coordinator.async_set_hc_tune.assert_awaited_once_with(
         "hc1_control_type", "wdcoptimized"
     )
+
+
+@pytest.mark.asyncio
+async def test_hc_control_type_select_for_hc2():
+    """A second circuit gets its own control-type select."""
+    coordinator = _mock_coordinator(
+        extra_data={
+            "hc1_control_type": CONTROL_TYPE,
+            "hc2_control_type": {**CONTROL_TYPE, "value": "wdcoptimized"},
+        }
+    )
+    selects = {
+        s.translation_key: s for s in _build_k40_hc_control_type_selects(coordinator)
+    }
+
+    assert set(selects) == {"hc1_control_type", "hc2_control_type"}
+    hc2 = selects["hc2_control_type"]
+    assert hc2.unique_id == "102128202-hc2_control_type"
+    assert hc2.current_option == "wdcoptimized"
+    await hc2.async_select_option("wdcsimplified")
+
+    coordinator.async_set_hc_tune.assert_awaited_once_with(
+        "hc2_control_type", "wdcsimplified"
+    )
+
+
+def test_hc_tune_number_for_hc2():
+    """The hc2 curve parameter becomes its own number."""
+    coordinator = _mock_coordinator(extra_data={"hc2_max_flow_temp": MAX_FLOW})
+    numbers = {n.translation_key: n for n in _build_k40_hc_tune_numbers(coordinator)}
+
+    assert set(numbers) == {"hc2_max_flow_temp"}
+    assert numbers["hc2_max_flow_temp"].unique_id == "102128202-hc2_max_flow_temp"
+    assert numbers["hc2_max_flow_temp"].native_value == 35.0
+
+
+def _k40_data_with_circuits(*circuits):
+    """A K40 payload reporting the given heating circuits."""
+    return replace(
+        _make_k40_data(),
+        heating_circuits=[{"id": f"/heatingCircuits/{c}"} for c in circuits],
+    )
+
+
+def _k40_coordinator_for_circuits(hass, entry, device, firmware, *circuits):
+    """A K40 coordinator whose gateway reports ``circuits``."""
+    bhc = MagicMock()
+    bhc.get_token = AsyncMock()
+    bhc.async_update = AsyncMock(return_value=_k40_data_with_circuits(*circuits))
+    bhc.async_get_additional_heater_mode = AsyncMock(return_value=None)
+    bhc.async_get_silent_mode = AsyncMock(return_value=None)
+    bhc.async_get_dhw_charge_duration = AsyncMock(return_value=None)
+    bhc.async_request_bulk = AsyncMock(return_value={})
+    _mock_hc_tune(bhc)
+    coordinator = BoschComModuleCoordinatorK40(
+        hass, bhc, device, firmware, entry, auth_provider=False
+    )
+    return coordinator, bhc
+
+
+@pytest.mark.asyncio
+async def test_k40_coordinator_skips_circuits_the_gateway_does_not_report(
+    hass, entry, device, firmware
+):
+    """Tune keys are only fetched for the circuits the gateway lists."""
+    entry.add_to_hass(hass)
+    coordinator, bhc = _k40_coordinator_for_circuits(
+        hass, entry, device, firmware, "hc1"
+    )
+
+    await coordinator._async_update_data()
+
+    assert [
+        call.args[1] for call in bhc.async_get_hc_max_flow_temp.await_args_list
+    ] == ["hc1"]
+    assert [call.args[1] for call in bhc.async_get_hc_control_type.await_args_list] == [
+        "hc1"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_k40_coordinator_fetches_hc2_when_reported(hass, entry, device, firmware):
+    """A gateway with a radiator circuit gets the hc2 tune keys too."""
+    entry.add_to_hass(hass)
+    coordinator, bhc = _k40_coordinator_for_circuits(
+        hass, entry, device, firmware, "hc1", "hc2"
+    )
+
+    await coordinator._async_update_data()
+
+    assert [
+        call.args[1] for call in bhc.async_get_hc_max_flow_temp.await_args_list
+    ] == ["hc1", "hc2"]
+    assert [call.args[1] for call in bhc.async_get_hc_control_type.await_args_list] == [
+        "hc1",
+        "hc2",
+    ]
