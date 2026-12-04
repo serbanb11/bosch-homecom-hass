@@ -286,6 +286,9 @@
       "hc1_control_type": {
         "name": "Circuit 1 regeltype"
       },
+      "hc2_control_type": {
+        "name": "Circuit 2 regeltype"
+      },
       "hc_switch_program": {
         "name": "{circuit} schakelprogramma"
       }
@@ -911,6 +914,18 @@
       },
       "hc1_eco": {
         "name": "Circuit 1 eco-instelwaarde"
+      },
+      "hc2_max_flow_temp": {
+        "name": "Circuit 2 max. aanvoertemperatuur"
+      },
+      "hc2_suwi_threshold": {
+        "name": "Circuit 2 zomer/winter-drempel"
+      },
+      "hc2_comfort2": {
+        "name": "Circuit 2 comfort-instelwaarde"
+      },
+      "hc2_eco": {
+        "name": "Circuit 2 eco-instelwaarde"
       },
       "hc1_heat_curve_min": {
         "name": "Circuit 1 stooklijn voetpunt"
