@@ -283,14 +283,11 @@
       "pool_additional_heater_mode": {
         "name": "Pool additional heater"
       },
-      "hc1_control_type": {
-        "name": "HC1 control type"
+      "hc_tune_control_type": {
+        "name": "HC{number} control type"
       },
       "hc_switch_program": {
         "name": "{circuit} switch program"
-      },
-      "hc2_control_type": {
-        "name": "HC2 control type"
       }
     },
     "sensor": {
@@ -903,23 +900,23 @@
       "pool_setpoint_temp": {
         "name": "Pool setpoint"
       },
-      "hc1_max_flow_temp": {
-        "name": "HC1 max flow temperature"
+      "hc_tune_max_flow_temp": {
+        "name": "HC{number} max flow temperature"
       },
-      "hc1_suwi_threshold": {
-        "name": "HC1 summer/winter threshold"
+      "hc_tune_suwi_threshold": {
+        "name": "HC{number} summer/winter threshold"
       },
-      "hc1_comfort2": {
-        "name": "HC1 comfort setpoint"
+      "hc_tune_comfort2": {
+        "name": "HC{number} comfort setpoint"
       },
-      "hc1_eco": {
-        "name": "HC1 eco setpoint"
+      "hc_tune_eco": {
+        "name": "HC{number} eco setpoint"
       },
-      "hc1_heat_curve_min": {
-        "name": "HC1 heat curve base point"
+      "hc_tune_heat_curve_min": {
+        "name": "HC{number} heat curve base point"
       },
-      "hc1_heat_curve_max": {
-        "name": "HC1 heat curve end point"
+      "hc_tune_heat_curve_max": {
+        "name": "HC{number} heat curve end point"
       },
       "bacon_on_timer": {
         "name": "Turn on after"
@@ -935,18 +932,6 @@
       },
       "bacon_laundry_timer": {
         "name": "Laundry timer"
-      },
-      "hc2_max_flow_temp": {
-        "name": "HC2 max flow temperature"
-      },
-      "hc2_suwi_threshold": {
-        "name": "HC2 summer/winter threshold"
-      },
-      "hc2_comfort2": {
-        "name": "HC2 comfort setpoint"
-      },
-      "hc2_eco": {
-        "name": "HC2 eco setpoint"
       }
     },
     "button": {

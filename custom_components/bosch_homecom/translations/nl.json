@@ -283,11 +283,8 @@
       "pool_additional_heater_mode": {
         "name": "Zwembad bijverwarming"
       },
-      "hc1_control_type": {
-        "name": "Circuit 1 regeltype"
-      },
-      "hc2_control_type": {
-        "name": "Circuit 2 regeltype"
+      "hc_tune_control_type": {
+        "name": "Circuit {number} regeltype"
       },
       "hc_switch_program": {
         "name": "{circuit} schakelprogramma"
@@ -903,35 +900,23 @@
       "pool_setpoint_temp": {
         "name": "Zwembad instelwaarde"
       },
-      "hc1_max_flow_temp": {
-        "name": "Circuit 1 max. aanvoertemperatuur"
+      "hc_tune_max_flow_temp": {
+        "name": "Circuit {number} max. aanvoertemperatuur"
       },
-      "hc1_suwi_threshold": {
-        "name": "Circuit 1 zomer/winter-drempel"
+      "hc_tune_suwi_threshold": {
+        "name": "Circuit {number} zomer/winter-drempel"
       },
-      "hc1_comfort2": {
-        "name": "Circuit 1 comfort-instelwaarde"
+      "hc_tune_comfort2": {
+        "name": "Circuit {number} comfort-instelwaarde"
       },
-      "hc1_eco": {
-        "name": "Circuit 1 eco-instelwaarde"
+      "hc_tune_eco": {
+        "name": "Circuit {number} eco-instelwaarde"
       },
-      "hc2_max_flow_temp": {
-        "name": "Circuit 2 max. aanvoertemperatuur"
+      "hc_tune_heat_curve_min": {
+        "name": "Circuit {number} stooklijn voetpunt"
       },
-      "hc2_suwi_threshold": {
-        "name": "Circuit 2 zomer/winter-drempel"
-      },
-      "hc2_comfort2": {
-        "name": "Circuit 2 comfort-instelwaarde"
-      },
-      "hc2_eco": {
-        "name": "Circuit 2 eco-instelwaarde"
-      },
-      "hc1_heat_curve_min": {
-        "name": "Circuit 1 stooklijn voetpunt"
-      },
-      "hc1_heat_curve_max": {
-        "name": "Circuit 1 stooklijn eindpunt"
+      "hc_tune_heat_curve_max": {
+        "name": "Circuit {number} stooklijn eindpunt"
       },
       "bacon_on_timer": {
         "name": "Inschakelen na"

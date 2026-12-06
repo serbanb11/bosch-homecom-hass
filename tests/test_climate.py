@@ -165,8 +165,7 @@ def _make_icom_coordinator(suwi=None, operation_mode="auto"):
     """Create a mock icom coordinator with a single hc1 circuit.
 
     Built on the real class (not MagicMock) so the isinstance check in
-    async_set_temperature and the real async_set_temporary_room_setpoint
-    delegation are exercised. Icom data has no heatCoolMode field.
+    async_set_temperature is exercised. Icom data has no heatCoolMode field.
     """
     hc1 = {
         "id": "/heatingCircuits/hc1",

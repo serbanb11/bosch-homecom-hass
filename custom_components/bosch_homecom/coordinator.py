@@ -70,10 +70,9 @@ from .const import (
     CONF_REFRESH,
     DEFAULT_UPDATE_INTERVAL,
     DOMAIN,
-    HC_TUNE_ENDPOINTS,
-    HC_TUNE_POLL_INTERVAL,
-    ICOM_HC_TUNE_KEYS,
-    K40_HC_TUNE_KEYS,
+    HC_TUNE_FIELDS,
+    ICOM_HC_TUNE_SETTINGS,
+    K40_HC_TUNE_SETTINGS,
     LAST_KNOWN_GOOD_MAX_AGE,
     LAST_KNOWN_GOOD_SKIP,
     LOCAL_CIRCUIT_FALLBACKS,
@@ -435,13 +434,12 @@ class _LastKnownGoodMixin:
 
 
 class _K40ExtraEndpointsMixin:
-    """Fetch/cache K40-family endpoints not in the homecom_alt bulk update.
+    """Values and time-series shared by the K40 and ICOM coordinators.
 
-    ``additionalHeater``, ``silentMode`` and ``dhwChargeDuration`` are exposed
-    by homecom_alt as standalone getters/setters (not part of ``async_update``),
-    so they are fetched separately and cached in ``extra_data``. Shared by the
-    K40 and ICOM coordinators. Endpoints the device does not support resolve to
-    ``None`` and simply produce no entity.
+    ``extra_data`` presents the settings some entities need under stable keys
+    (additional heater, silent mode, DHW charge duration and the
+    HC_TUNE_FIELDS of every heating circuit). homecom_alt reads all of them in
+    its bulk update, so it is a view of ``data`` and costs no request.
 
     Also fetches the ``/recordings/heatSources/*`` time-series (energy under
     ``/emon/*`` and sensor averages such as ``actualSupplyTemperature``) at a
@@ -450,23 +448,14 @@ class _K40ExtraEndpointsMixin:
     value is kept — the sensors thus stay flat at their last good number
     rather than resetting to zero, which would trip HA's ``total_increasing``
     reset detection for energy sensors.
-
-    Coordinators that set ``HC_TUNE_KEYS`` also fetch those HC_TUNE_ENDPOINTS
-    heating-circuit settings into ``extra_data``, every HC_TUNE_POLL_INTERVAL.
     """
 
-    EXTRA_KEYS = ("additional_heater", "silent_mode", "dhw_charge_duration")
-    # Which HC_TUNE_ENDPOINTS settings to fetch; none by default.
-    HC_TUNE_KEYS: tuple[str, ...] = ()
-    # Circuits this coordinator may poll beyond the base hc1. A K40 with a
-    # radiator loop sets ("hc1", "hc2"); a circuit is still only fetched when
-    # the gateway reports it in ``heating_circuits``.
-    HC_TUNE_CIRCUITS: tuple[str, ...] = ("hc1",)
+    # The HC_TUNE_FIELDS settings exposed for each heating circuit.
+    HC_TUNE_SETTINGS: tuple[str, ...] = ()
 
     def __init__(self, *args, **kwargs) -> None:
-        """Initialize coordinator with the extra-endpoint cache."""
+        """Initialize coordinator with the recordings cache."""
         super().__init__(*args, **kwargs)
-        self.extra_data: dict[str, dict | None] = {}
         self.recordings: dict[str, float] = {}
         self._last_recordings_fetch = None
         # The local day the values in ``recordings`` belong to, and how often
@@ -477,135 +466,52 @@ class _K40ExtraEndpointsMixin:
         # served without any energy, loaded from their store by the first one.
         self._statistics_task: asyncio.Task | None = None
         self._statistics_zero_only: set[str] | None = None
-        self._last_hc_tune_fetch = None
 
     async def _async_update_data(self):
-        """Update via library, then fetch the standalone endpoints."""
+        """Update via library, then fetch the recordings."""
         data = await super()._async_update_data()
-        # Home Assistant assigns self.data only after this returns, so
-        # publish the fresh payload now: the circuit gating in _fetch_hc_tune
-        # reads the current heating-circuit list from it.
-        self.data = data
-        await self._fetch_extra_endpoints()
-        await self._fetch_hc_tune()
         await self._fetch_recordings()
         return data
 
-    async def _fetch_extra_endpoints(self) -> None:
-        """Fetch standalone endpoints via the library, caching None on failure."""
-        thunks = {
-            "additional_heater": lambda: self.bhc.async_get_additional_heater_mode(
-                self.unique_id
+    @property
+    def extra_data(self) -> dict[str, dict | None]:
+        """The resource payloads behind the extra entities, by entity key.
+
+        An absent or empty resource maps to ``None``, which produces no entity.
+        """
+        data = self.data
+        if data is None:
+            return {}
+        dhw1 = next(
+            (
+                ref
+                for ref in data.dhw_circuits or []
+                if isinstance(ref, dict) and ref.get("id", "").endswith("/dhw1")
             ),
-            "silent_mode": lambda: self.bhc.async_get_silent_mode(self.unique_id),
-            "dhw_charge_duration": lambda: self.bhc.async_get_dhw_charge_duration(
-                self.unique_id, "dhw1"
-            ),
+            {},
+        )
+        extra: dict[str, dict | None] = {
+            "additional_heater": data.additional_heater or None,
+            "silent_mode": data.silent_mode or None,
+            "dhw_charge_duration": dhw1.get("chargeDuration") or None,
         }
-        for key, thunk in thunks.items():
-            try:
-                result = await thunk()
-            except (
-                ApiError,
-                InvalidSensorDataError,
-                NotRespondingError,
-                RetryError,
-                TimeoutError,
-            ):
-                _LOGGER.debug(
-                    "Device %s: endpoint %s not available", self.unique_id, key
-                )
-                self.extra_data[key] = None
+        for ref in data.heating_circuits or []:
+            if not isinstance(ref, dict) or not ref.get("id"):
                 continue
-            self.extra_data[key] = result if result else None
-
-    def _available_hc_ids(self) -> set[str]:
-        """Circuit ids the gateway reports, e.g. ``{"hc1", "hc2"}``."""
-        ids: set[str] = set()
-        for entry in getattr(self.data, "heating_circuits", None) or []:
-            ident = entry.get("id") if isinstance(entry, dict) else None
-            if ident:
-                ids.add(str(ident).rstrip("/").rsplit("/", 1)[-1])
-        return ids
-
-    def _hc_tune_keys(self) -> tuple[str, ...]:
-        """The HC tune keys to fetch.
-
-        The base ``HC_TUNE_KEYS`` are always fetched. Each extra circuit in
-        ``HC_TUNE_CIRCUITS`` is added only when the gateway reports it, so a
-        single-circuit K40 spends no request on hc2 every poll.
-        """
-        extra = [
-            circuit
-            for circuit in self.HC_TUNE_CIRCUITS
-            if circuit != "hc1" and circuit in self._available_hc_ids()
-        ]
-        if not extra:
-            return self.HC_TUNE_KEYS
-        keys = list(self.HC_TUNE_KEYS)
-        for circuit in extra:
-            for key in self.HC_TUNE_KEYS:
-                expanded = f"{circuit}_{key.split('_', 1)[1]}"
-                if expanded in HC_TUNE_ENDPOINTS:
-                    keys.append(expanded)
-        return tuple(keys)
-
-    async def _fetch_hc_tune(self) -> None:
-        """Fetch the HC_TUNE_ENDPOINTS settings, rate-limited.
-
-        These are installer-style settings that rarely change, so polling them
-        every tick would only add cloud requests. A resource the device lacks
-        answers 403/404, which the library returns as ``None``: that is stored
-        and produces no entity. A failing request keeps the last good value.
-        """
-        if not self.HC_TUNE_KEYS:
-            return
-        now = dt_util.utcnow()
-        if (
-            self._last_hc_tune_fetch is not None
-            and now - self._last_hc_tune_fetch < HC_TUNE_POLL_INTERVAL
-        ):
-            return
-
-        answered = False
-        for key in self._hc_tune_keys():
-            getter = HC_TUNE_ENDPOINTS[key][0]
-            # Keys are "<hc_id>_<setting>"; the circuit is the first segment.
-            hc_id = key.split("_", 1)[0]
-            try:
-                result = await getattr(self.bhc, getter)(self.unique_id, hc_id)
-            except (
-                ApiError,
-                InvalidSensorDataError,
-                NotRespondingError,
-                RetryError,
-                TimeoutError,
-            ):
-                _LOGGER.debug(
-                    "Device %s: endpoint %s failed, keeping last value",
-                    self.unique_id,
-                    key,
-                )
-                continue
-            answered = True
-            self.extra_data[key] = result if result else None
-        # Only an outage that failed every request retries on the next tick.
-        if answered:
-            self._last_hc_tune_fetch = now
+            hc_id = ref["id"].split("/")[-1]
+            for setting in self.HC_TUNE_SETTINGS:
+                node = ref.get(HC_TUNE_FIELDS[setting][0])
+                extra[f"{hc_id}_{setting}"] = node or None
+        return extra
 
     async def async_set_hc_tune(self, key: str, value: float | str) -> None:
-        """Write one HC_TUNE_ENDPOINTS setting and re-read them all.
-
-        The next refresh bypasses HC_TUNE_POLL_INTERVAL so the entity shows what
-        the device accepted rather than the value from up to 15 minutes ago.
-        """
-        setter = HC_TUNE_ENDPOINTS[key][1]
-        hc_id = key.split("_", 1)[0]
+        """Write one HC_TUNE_FIELDS setting, keyed "<circuit>_<setting>"."""
+        hc_id, setting = key.split("_", 1)
+        setter = HC_TUNE_FIELDS[setting][1]
         try:
             await getattr(self.bhc, setter)(self.unique_id, hc_id, value)
         except (ApiError, NotRespondingError, RetryError, TimeoutError) as err:
             raise HomeAssistantError(f"Could not set {key} to {value}: {err}") from err
-        self._last_hc_tune_fetch = None
         await self.async_request_refresh()
 
     async def _fetch_recordings(self) -> None:
@@ -989,8 +895,7 @@ class BoschComModuleCoordinatorK40(
       behaviour is unchanged: the refresh fails immediately.
     """
 
-    HC_TUNE_KEYS = K40_HC_TUNE_KEYS
-    HC_TUNE_CIRCUITS = ("hc1", "hc2")
+    HC_TUNE_SETTINGS = K40_HC_TUNE_SETTINGS
 
     def __init__(
         self,
@@ -1092,18 +997,10 @@ class BoschComModuleCoordinatorK40(
                 update.local, update.cloud_error or "Cloud update failed"
             )
 
-        # These are the _K40ExtraEndpointsMixin steps. This method bypasses the
-        # mixin's _async_update_data to drive the local transport, so they have
-        # to be invoked here or the additionalHeater / silentMode /
-        # dhwChargeDuration entities and the recordings would silently stop
-        # updating whenever local access is enabled. All cache on failure.
-        #
-        # Publish the fresh payload first: the circuit gating in _fetch_hc_tune
-        # reads the heating-circuit list from it, and Home Assistant assigns
-        # ``self.data`` only after this method returns.
-        self.data = data
-        await self._fetch_extra_endpoints()
-        await self._fetch_hc_tune()
+        # The _K40ExtraEndpointsMixin step. This method bypasses the mixin's
+        # _async_update_data to drive the local transport, so it has to be
+        # invoked here or the recordings would silently stop updating whenever
+        # local access is enabled. It caches on failure.
         await self._fetch_recordings()
         return data
 
@@ -1470,33 +1367,7 @@ class BoschComModuleCoordinatorK40(
 
     def _build_device_data(self, data: BHCDeviceK40) -> BHCDeviceK40:
         """Build K40 device data."""
-        kwargs = {
-            "device": self.device,
-            "firmware": data.firmware,
-            "notifications": data.notifications,
-            "holiday_mode": data.holiday_mode,
-            "away_mode": data.away_mode,
-            "power_limitation": data.power_limitation,
-            "outdoor_temp": data.outdoor_temp,
-            "heat_sources": data.heat_sources,
-            "dhw_circuits": data.dhw_circuits,
-            "heating_circuits": data.heating_circuits,
-            "ventilation": data.ventilation,
-            "zones": data.zones,
-            "flame_indication": data.flame_indication,
-            "energy_history": data.energy_history,
-            "hourly_energy_history": data.hourly_energy_history,
-            "energy_gas_unit": data.energy_gas_unit,
-            "indoor_humidity": data.indoor_humidity,
-            "devices": data.devices,
-        }
-        if "pool" in BHCDeviceK40.__dataclass_fields__:
-            kwargs["pool"] = getattr(data, "pool", None)
-        # Solar thermal circuits: added in homecom_alt after the pinned minimum,
-        # so probe the dataclass the same way as pool to stay compatible.
-        if "solar_circuits" in BHCDeviceK40.__dataclass_fields__:
-            kwargs["solar_circuits"] = getattr(data, "solar_circuits", None)
-        return self._keep_last_known_good(BHCDeviceK40(**kwargs))
+        return self._keep_last_known_good(dataclasses.replace(data, device=self.device))
 
 
 def _sum_recording(payload: Any) -> float | None:
@@ -1625,43 +1496,11 @@ class BoschComModuleCoordinatorIcom(
 ):
     """A coordinator for icom heat pumps (subset of K40 endpoint surface)."""
 
-    HC_TUNE_KEYS = ICOM_HC_TUNE_KEYS
+    HC_TUNE_SETTINGS = ICOM_HC_TUNE_SETTINGS
 
     def _build_device_data(self, data: BHCDeviceIcom) -> BHCDeviceIcom:
         """Build icom device data."""
-        return self._keep_last_known_good(
-            BHCDeviceIcom(
-                device=self.device,
-                firmware=data.firmware,
-                notifications=data.notifications,
-                holiday_mode=data.holiday_mode,
-                heat_sources=data.heat_sources,
-                dhw_circuits=data.dhw_circuits,
-                heating_circuits=data.heating_circuits,
-                solar_circuits=data.solar_circuits,
-                ventilation=data.ventilation,
-                system_info=data.system_info,
-                system_bus=data.system_bus,
-                health_status=data.health_status,
-                brand=data.brand,
-            )
-        )
-
-    async def async_set_temporary_room_setpoint(self, hc_id: str, temp: float) -> None:
-        """Set a temporary room-temperature override for a heating circuit.
-
-        This mirrors the Bosch app behaviour: the scheduled programme is
-        preserved and the override is active until the next programme switch.
-        Uses *temporaryRoomSetpoint* instead of *manualRoomSetpoint* so the
-        heating schedule is not permanently altered.
-
-        Delegates to the homecom_alt library method added in v1.6.2.
-
-        Args:
-            hc_id: Heating-circuit identifier (e.g. ``"hc1"``).
-            temp:  Target temperature in degrees Celsius.
-        """
-        await self.bhc.async_set_hc_temporary_room_setpoint(self.unique_id, hc_id, temp)
+        return self._keep_last_known_good(dataclasses.replace(data, device=self.device))
 
 
 class BoschComModuleCoordinatorRrc2(BoschComModuleCoordinatorBase[BHCDeviceRrc2]):

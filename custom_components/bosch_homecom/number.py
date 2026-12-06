@@ -665,7 +665,7 @@ def _build_icom_dhw_numbers(
 
 # Heating-circuit temperature levels the icom bulk already carries: ref key ->
 # (translation key, unique suffix, library setter). Read from the circuit, so
-# no extra request; the K40 reads the same levels through HC_TUNE_ENDPOINTS.
+# no extra request; the K40 exposes the same levels through HC_TUNE_FIELDS.
 _ICOM_HC_LEVELS: dict[str, tuple[str, str, str]] = {
     "temperatureLevelComfort2": (
         "hc_comfort2",
@@ -867,35 +867,33 @@ class BoschComK40PoolSetpointNumber(CoordinatorEntity, NumberEntity):
         self.async_write_ha_state()
 
 
-# HC_TUNE_ENDPOINTS numbers -> step used when the device sends no stepSize.
+# HC_TUNE_FIELDS numbers -> step used when the device sends no stepSize.
 # The range has no fallback: without the device's own minValue/maxValue there
 # is no entity, since a guessed ceiling could let a floor-heating circuit run
 # hotter than its installer allowed.
 _HC_TUNE_NUMBER_STEPS: dict[str, float] = {
-    "hc1_max_flow_temp": 1.0,
-    "hc1_suwi_threshold": 1.0,
-    "hc1_comfort2": 0.5,
-    "hc1_eco": 0.5,
-    "hc1_heat_curve_min": 1.0,
-    "hc1_heat_curve_max": 1.0,
-    "hc2_max_flow_temp": 1.0,
-    "hc2_suwi_threshold": 1.0,
-    "hc2_comfort2": 0.5,
-    "hc2_eco": 0.5,
+    "max_flow_temp": 1.0,
+    "suwi_threshold": 1.0,
+    "comfort2": 0.5,
+    "eco": 0.5,
+    "heat_curve_min": 1.0,
+    "heat_curve_max": 1.0,
 }
 
 
 def _build_k40_hc_tune_numbers(
     coordinator: BoschComModuleCoordinatorK40 | BoschComModuleCoordinatorIcom,
 ) -> list:
-    """Writable weather-comp / UFH settings the device reports for hc1.
+    """Writable weather-comp / UFH settings the device reports, per circuit.
 
-    Only the coordinator's HC_TUNE_KEYS are fetched, so the others stay absent
-    from ``extra_data`` and produce no entity.
+    ``extra_data`` carries only the coordinator's HC_TUNE_SETTINGS, so the
+    others produce no entity.
     """
     entities = []
-    for key, default_step in _HC_TUNE_NUMBER_STEPS.items():
-        data = coordinator.extra_data.get(key)
+    for key, data in coordinator.extra_data.items():
+        hc_id, _, setting = key.partition("_")
+        if not hc_id.startswith("hc") or setting not in _HC_TUNE_NUMBER_STEPS:
+            continue
         if not (
             isinstance(data, dict)
             and data.get("writeable")
@@ -910,7 +908,7 @@ def _build_k40_hc_tune_numbers(
                 key=key,
                 min_value=float(data["minValue"]),
                 max_value=float(data["maxValue"]),
-                step=float(data.get("stepSize") or default_step),
+                step=float(data.get("stepSize") or _HC_TUNE_NUMBER_STEPS[setting]),
             )
         )
     return entities
@@ -937,7 +935,9 @@ class BoschComK40HcTuneNumber(CoordinatorEntity, NumberEntity):
         """Initialize."""
         super().__init__(coordinator)
         self._key = key
-        self._attr_translation_key = key
+        hc_id, _, setting = key.partition("_")
+        self._attr_translation_key = f"hc_tune_{setting}"
+        self._attr_translation_placeholders = {"number": hc_id.removeprefix("hc")}
         self._attr_device_info = coordinator.device_info
         self._attr_unique_id = f"{coordinator.unique_id}-{key}"
         self._attr_native_min_value = min_value

@@ -61,7 +61,6 @@ def _coordinator(heating_circuits=None, dhw_circuits=None, holidays=None, bus="E
     coordinator.device_info = {"identifiers": {("bosch_homecom", "icom123")}}
     coordinator.bhc = AsyncMock()
     coordinator.async_request_refresh = AsyncMock()
-    coordinator.extra_data = {}
     coordinator.local_first = None
     coordinator.device = {"deviceId": "icom123", "deviceType": "icom"}
     coordinator.data = BHCDeviceIcom(

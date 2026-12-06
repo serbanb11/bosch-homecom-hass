@@ -248,60 +248,34 @@ RECORDINGS_PREVIOUS_DAY_TRIES = 3
 WDDW2_RECORDINGS_POLL_INTERVAL = timedelta(minutes=5)
 WDDW2_WATER_TODAY_KEY = "dhw_water_today"
 WDDW2_HEALTH_STATUS_PATH = "/system/healthStatus"
-HC_TUNE_POLL_INTERVAL = timedelta(minutes=15)
-
-# Weather-compensation / underfloor-heating settings of heating circuit hc1,
-# as extra_data key -> (homecom_alt getter, setter). Exposed as number and
-# select entities; each coordinator reads only its HC_TUNE_KEYS.
-# Requires homecom_alt>=1.8.2.
-HC_TUNE_ENDPOINTS: dict[str, tuple[str, str]] = {
-    "hc1_max_flow_temp": ("async_get_hc_max_flow_temp", "async_set_hc_max_flow_temp"),
-    "hc1_suwi_threshold": (
-        "async_get_hc_suwi_threshold",
-        "async_set_hc_suwi_threshold",
-    ),
-    "hc1_control_type": ("async_get_hc_control_type", "async_put_hc_control_type"),
-    "hc1_comfort2": (
-        "async_get_hc_temp_level_comfort2",
-        "async_set_hc_temp_level_comfort2",
-    ),
-    "hc1_eco": ("async_get_hc_temp_level_eco", "async_set_hc_temp_level_eco"),
-    "hc1_heat_curve_min": (
-        "async_get_hc_heat_curve_min",
-        "async_set_hc_heat_curve_min",
-    ),
-    "hc1_heat_curve_max": (
-        "async_get_hc_heat_curve_max",
-        "async_set_hc_heat_curve_max",
-    ),
+# Weather-compensation / underfloor-heating settings of a heating circuit:
+# setting -> (key homecom_alt reads into each heating_circuits entry, setter).
+# The library reads them in its per-circuit bulk request (homecom_alt>=1.11.0),
+# so they cost no request of their own. Exposed as number and select entities
+# keyed "<circuit>_<setting>" (e.g. "hc2_max_flow_temp"), for every circuit the
+# gateway reports.
+HC_TUNE_FIELDS: dict[str, tuple[str, str]] = {
+    "max_flow_temp": ("maxFlowTemp", "async_set_hc_max_flow_temp"),
+    "suwi_threshold": ("suWiThreshold", "async_set_hc_suwi_threshold"),
+    "control_type": ("controlType", "async_put_hc_control_type"),
+    "comfort2": ("temperatureLevelComfort2", "async_set_hc_temp_level_comfort2"),
+    "eco": ("temperatureLevelEco", "async_set_hc_temp_level_eco"),
+    "heat_curve_min": ("heatCurveMin", "async_set_hc_heat_curve_min"),
+    "heat_curve_max": ("heatCurveMax", "async_set_hc_heat_curve_max"),
 }
 
-# The radiator circuit (hc2, usually behind an MM100 mixing module) accepts the
-# same tune endpoints as hc1. A circuit is only polled when the gateway reports
-# it (see HC_TUNE_CIRCUITS); a gateway without hc2 answers 403/404 there, so no
-# entity appears on those installations.
-for _hc in ("hc2",):
-    for _suffix in (
-        "max_flow_temp",
-        "suwi_threshold",
-        "control_type",
-        "comfort2",
-        "eco",
-    ):
-        HC_TUNE_ENDPOINTS[f"{_hc}_{_suffix}"] = HC_TUNE_ENDPOINTS[f"hc1_{_suffix}"]
-
-K40_HC_TUNE_KEYS = (
-    "hc1_max_flow_temp",
-    "hc1_suwi_threshold",
-    "hc1_control_type",
-    "hc1_comfort2",
-    "hc1_eco",
+K40_HC_TUNE_SETTINGS = (
+    "max_flow_temp",
+    "suwi_threshold",
+    "control_type",
+    "comfort2",
+    "eco",
 )
 
-# icom gateways are quick to rate-limit (#110, #120), so they read only what an
-# outdoor-reset heat pump without a room sensor needs to be adjusted: its heat
-# curve and the summer/winter threshold. Three requests per HC_TUNE_POLL_INTERVAL.
-ICOM_HC_TUNE_KEYS = ("hc1_suwi_threshold", "hc1_heat_curve_min", "hc1_heat_curve_max")
+# icom exposes its comfort/eco levels through BoschComIcomHcLevelNumber, so only
+# what an outdoor-reset heat pump without a room sensor needs is added here: its
+# heat curve and the summer/winter threshold.
+ICOM_HC_TUNE_SETTINGS = ("suwi_threshold", "heat_curve_min", "heat_curve_max")
 
 # Maps (path_suffix under /recordings/heatSources/) -> {key, agg} for the
 # local coordinator.recordings dict. Discovered via refEnum browsability

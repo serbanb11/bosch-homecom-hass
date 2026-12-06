@@ -63,7 +63,6 @@ def _coordinator(heat_sources=None):
     coordinator.bhc = AsyncMock()
     coordinator.async_request_refresh = AsyncMock()
     coordinator.async_add_listener = MagicMock(return_value=lambda: None)
-    coordinator.extra_data = {}
     coordinator.recordings = {}
     coordinator.local_first = None
     coordinator.device = {"deviceId": "k40123", "deviceType": "k40"}

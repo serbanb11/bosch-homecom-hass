@@ -1458,9 +1458,10 @@ def _build_k40_hc_control_type_selects(
 ) -> list:
     """The controlType select of each circuit the device reports as writable."""
     entities = []
-    for hc_id in ("hc1", "hc2"):
-        key = f"{hc_id}_control_type"
-        data = coordinator.extra_data.get(key)
+    for key, data in coordinator.extra_data.items():
+        hc_id, _, setting = key.partition("_")
+        if not hc_id.startswith("hc") or setting != "control_type":
+            continue
         if not (
             isinstance(data, dict)
             and data.get("writeable")
@@ -1495,7 +1496,8 @@ class BoschComK40HcControlTypeSelect(CoordinatorEntity, SelectEntity):
         super().__init__(coordinator)
         self._hc_id = hc_id
         self._key = f"{hc_id}_control_type"
-        self._attr_translation_key = self._key
+        self._attr_translation_key = "hc_tune_control_type"
+        self._attr_translation_placeholders = {"number": hc_id.removeprefix("hc")}
         self._attr_device_info = coordinator.device_info
         self._attr_unique_id = f"{coordinator.unique_id}-{self._key}"
         self._attr_options = allowed_values

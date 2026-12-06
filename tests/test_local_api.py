@@ -60,7 +60,6 @@ from custom_components.bosch_homecom.const import (
     DOMAIN,
     HC1_FLOW_TEMP_SETPOINT,
     HC1_PUMP_VOLUME_FLOW,
-    HC_TUNE_ENDPOINTS,
     HEAT_CARRIER_PUMP_SPEED,
     HEAT_OUTPUT,
     LOCAL_GATEWAY_HARDWARE,
@@ -180,13 +179,7 @@ def _coordinator(hass, entry, device, firmware, *, local=True):
     bhc.refresh_token = "cloud-refresh"
     bhc.get_token = AsyncMock()
     bhc.async_update = AsyncMock(return_value=_cloud_device())
-    # The K40 coordinator also pulls these standalone endpoints via the
-    # _K40ExtraEndpointsMixin.
-    bhc.async_get_additional_heater_mode = AsyncMock(return_value={"value": "off"})
-    bhc.async_get_silent_mode = AsyncMock(return_value={"value": "off"})
-    bhc.async_get_dhw_charge_duration = AsyncMock(return_value={"value": 60})
-    for getter, _setter in HC_TUNE_ENDPOINTS.values():
-        setattr(bhc, getter, AsyncMock(return_value=None))
+    # The recordings the _K40ExtraEndpointsMixin reads.
     bhc.async_request_bulk = AsyncMock(return_value={})
     local_client = Mock() if local else None
     if local_client is not None:
@@ -751,25 +744,24 @@ async def test_coordinator_both_transports_ok(hass, entry, device, firmware):
     assert coordinator.local_data is local
     assert coordinator.local_source == "both"
     assert coordinator.local_healthy is True
-    # The local path bypasses the mixin, so it must fetch the HC settings too.
-    bhc.async_get_hc_max_flow_temp.assert_awaited_once_with(device["deviceId"], "hc1")
 
 
 @pytest.mark.asyncio
-async def test_local_path_fetches_hc2_when_reported(hass, entry, device, firmware):
-    """The local-first path fetches hc2 for a gateway that reports it.
+async def test_local_path_keeps_the_cloud_only_settings(hass, entry, device, firmware):
+    """The local overlay leaves the cloud's HC settings and extras in place.
 
-    Regression guard: the local path bypasses the mixin's _async_update_data,
-    so it must publish the fresh payload before the gated HC-tune fetch or hc2
-    is skipped and its entities never get created.
+    The gateway serves none of them, so with local access on they must still
+    reach ``extra_data`` from the cloud payload, for every circuit.
     """
     entry.add_to_hass(hass)
-    coordinator, bhc = _coordinator(hass, entry, device, firmware)
+    coordinator, _ = _coordinator(hass, entry, device, firmware)
+    max_flow = {"value": 45.0, "writeable": 1, "minValue": 25.0, "maxValue": 60.0}
     cloud = replace(
         _cloud_device(),
+        additional_heater={"value": "off"},
         heating_circuits=[
-            {"id": "/heatingCircuits/hc1"},
-            {"id": "/heatingCircuits/hc2"},
+            {"id": "/heatingCircuits/hc1", "maxFlowTemp": max_flow},
+            {"id": "/heatingCircuits/hc2", "maxFlowTemp": max_flow},
         ],
     )
     coordinator.local_first.async_update = AsyncMock(
@@ -778,16 +770,11 @@ async def test_local_path_fetches_hc2_when_reported(hass, entry, device, firmwar
         )
     )
 
-    await coordinator._async_update_data()
+    coordinator.data = await coordinator._async_update_data()
 
-    assert [c.args[1] for c in bhc.async_get_hc_max_flow_temp.await_args_list] == [
-        "hc1",
-        "hc2",
-    ]
-    assert [c.args[1] for c in bhc.async_get_hc_control_type.await_args_list] == [
-        "hc1",
-        "hc2",
-    ]
+    assert coordinator.extra_data["additional_heater"] == {"value": "off"}
+    assert coordinator.extra_data["hc1_max_flow_temp"] == max_flow
+    assert coordinator.extra_data["hc2_max_flow_temp"] == max_flow
 
 
 @pytest.mark.asyncio
@@ -1952,12 +1939,11 @@ def test_every_local_sensor_has_a_unique_key() -> None:
 
 
 @pytest.mark.asyncio
-async def test_local_path_still_fetches_extra_endpoints(hass, entry, device, firmware):
-    """Enabling local access must not silently stop the mixin's endpoints.
+async def test_local_path_still_fetches_recordings(hass, entry, device, firmware):
+    """Enabling local access must not silently stop the recordings.
 
     The local path bypasses _K40ExtraEndpointsMixin._async_update_data, so it has
-    to invoke the extra-endpoint and recordings fetches itself. Without this the
-    additionalHeater / silentMode / dhwChargeDuration entities would quietly
+    to invoke the recordings fetch itself, or the energy sensors would quietly
     freeze for anyone who turns local access on.
     """
     entry.add_to_hass(hass)
@@ -1973,10 +1959,7 @@ async def test_local_path_still_fetches_extra_endpoints(hass, entry, device, fir
 
     await coordinator._async_update_data()
 
-    bhc.async_get_additional_heater_mode.assert_awaited_once()
-    bhc.async_get_silent_mode.assert_awaited_once()
-    bhc.async_get_dhw_charge_duration.assert_awaited_once()
-    assert coordinator.extra_data["additional_heater"] == {"value": "off"}
+    bhc.async_request_bulk.assert_awaited()
 
 
 # ---------------------------------------------------------------------------
@@ -2248,7 +2231,7 @@ async def test_rejected_token_keeps_the_entities_live_and_starts_reauth(
     assert data.heat_sources["actualSupplyTemperature"]["value"] == 30.0
     # The cloud is not asked again: its own token check would only fail.
     coordinator.local_first.async_update.assert_not_awaited()
-    bhc.async_get_additional_heater_mode.assert_not_awaited()
+    bhc.async_update.assert_not_awaited()
     assert coordinator.local_source == "local"
     assert coordinator.local_healthy is True
 

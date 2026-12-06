@@ -17,10 +17,6 @@ from custom_components.bosch_homecom.const import (
     CONF_DEVICES,
     CONF_REFRESH,
     DOMAIN,
-    HC_TUNE_ENDPOINTS,
-    HC_TUNE_POLL_INTERVAL,
-    ICOM_HC_TUNE_KEYS,
-    K40_HC_TUNE_KEYS,
     RECORDINGS_PREVIOUS_DAY_TRIES,
 )
 from custom_components.bosch_homecom.coordinator import (
@@ -229,91 +225,141 @@ def _mock_coordinator(extra_data=None, heat_sources=None):
     return coordinator
 
 
-def _mock_hc_tune(bhc, **kwargs):
-    """Give ``bhc`` awaitable HC tune getters; a plain MagicMock is not."""
-    kwargs.setdefault("return_value", None)
-    for getter, _setter in HC_TUNE_ENDPOINTS.values():
-        setattr(bhc, getter, AsyncMock(**kwargs))
-
-
 # ===================================================================
 # Coordinator tests
 # ===================================================================
 
 
-@pytest.mark.asyncio
-async def test_k40_coordinator_fetches_extra_endpoints(hass, entry, device, firmware):
-    """K40 coordinator fetches all extra endpoints via public library getters."""
-    entry.add_to_hass(hass)
+def _bhc_for(data):
+    """A client mock whose bulk update returns ``data``."""
     bhc = MagicMock()
     bhc.get_token = AsyncMock()
-    bhc.async_update = AsyncMock(return_value=_make_k40_data())
-    bhc.async_get_additional_heater_mode = AsyncMock(return_value={"value": "auto"})
-    bhc.async_get_silent_mode = AsyncMock(return_value={"value": "off"})
-    bhc.async_get_dhw_charge_duration = AsyncMock(return_value={"value": 60.0})
+    bhc.async_update = AsyncMock(return_value=data)
     bhc.async_request_bulk = AsyncMock(return_value={})
-    _mock_hc_tune(bhc)
+    return bhc
 
-    coordinator = BoschComModuleCoordinatorK40(
-        hass, bhc, device, firmware, entry, auth_provider=False
+
+MAX_FLOW = {
+    "value": 35.0,
+    "writeable": 1,
+    "minValue": 25.0,
+    "maxValue": 45.0,
+    "stepSize": 1.0,
+}
+CONTROL_TYPE = {
+    "value": "wdcsimplified",
+    "writeable": 1,
+    "allowedValues": ["wdcsimplified", "wdcoptimized"],
+}
+HEAT_CURVE_MIN = {"value": 22.0, "writeable": 1, "minValue": 20.0, "maxValue": 50.0}
+HEAT_CURVE_MAX = {"value": 50.0, "writeable": 1, "minValue": 20.0, "maxValue": 60.0}
+
+
+def _k40_bulk_data():
+    """A K40 payload carrying what the extra entities read, for hc1 and hc2."""
+    return replace(
+        _make_k40_data(),
+        additional_heater={"value": "auto", "allowedValues": ["off", "auto"]},
+        silent_mode={"value": "off", "allowedValues": ["off", "on"]},
+        dhw_circuits=[
+            {"id": "/dhwCircuits/dhw1", "chargeDuration": {"value": 60.0}},
+        ],
+        heating_circuits=[
+            {
+                "id": "/heatingCircuits/hc1",
+                "maxFlowTemp": MAX_FLOW,
+                "controlType": CONTROL_TYPE,
+                "heatCurveMin": HEAT_CURVE_MIN,
+                "temperatureLevelEco": None,
+            },
+            {"id": "/heatingCircuits/hc2", "maxFlowTemp": MAX_FLOW},
+        ],
     )
-    await coordinator._async_update_data()
-
-    bhc.async_get_additional_heater_mode.assert_awaited_once()
-    bhc.async_get_silent_mode.assert_awaited_once()
-    bhc.async_get_dhw_charge_duration.assert_awaited_once()
-    for key in BoschComModuleCoordinatorK40.EXTRA_KEYS:
-        assert coordinator.extra_data.get(key) is not None
 
 
 @pytest.mark.asyncio
-async def test_k40_coordinator_extra_endpoint_failure_graceful(
+async def test_k40_extra_data_is_read_from_the_bulk_update(
     hass, entry, device, firmware
 ):
-    """A failing endpoint doesn't crash the update; its value becomes None."""
-    from homecom_alt import ApiError
-
+    """The extra values come from the update itself, for every circuit."""
     entry.add_to_hass(hass)
-    bhc = MagicMock()
-    bhc.get_token = AsyncMock()
-    bhc.async_update = AsyncMock(return_value=_make_k40_data())
-    bhc.async_get_additional_heater_mode = AsyncMock(side_effect=ApiError("boom"))
-    bhc.async_get_silent_mode = AsyncMock(side_effect=ApiError("boom"))
-    bhc.async_get_dhw_charge_duration = AsyncMock(side_effect=ApiError("boom"))
-    bhc.async_request_bulk = AsyncMock(side_effect=ApiError("boom"))
-    _mock_hc_tune(bhc, side_effect=ApiError("boom"))
-
+    bhc = _bhc_for(_k40_bulk_data())
     coordinator = BoschComModuleCoordinatorK40(
         hass, bhc, device, firmware, entry, auth_provider=False
     )
-    data = await coordinator._async_update_data()
 
-    assert data is not None
-    for key in BoschComModuleCoordinatorK40.EXTRA_KEYS:
-        assert coordinator.extra_data[key] is None
+    coordinator.data = await coordinator._async_update_data()
+    extra = coordinator.extra_data
+
+    assert extra["additional_heater"]["value"] == "auto"
+    assert extra["silent_mode"]["value"] == "off"
+    assert extra["dhw_charge_duration"] == {"value": 60.0}
+    assert extra["hc1_max_flow_temp"] == MAX_FLOW
+    assert extra["hc1_control_type"] == CONTROL_TYPE
+    assert extra["hc1_eco"] is None
+    assert extra["hc2_max_flow_temp"] == MAX_FLOW
+    # The heat curve is an icom setting; the K40 does not expose it.
+    assert "hc1_heat_curve_min" not in extra
+    # No request beyond the bulk update and the recordings.
+    bhc.async_get_additional_heater_mode.assert_not_called()
+    bhc.async_get_silent_mode.assert_not_called()
+    bhc.async_get_dhw_charge_duration.assert_not_called()
+    bhc.async_get_hc_max_flow_temp.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_icom_coordinator_shares_extra_endpoints(hass, entry, firmware):
-    """ICOM coordinator shares the extra-endpoint mixin, so ICOM is supported."""
+async def test_extra_data_absent_values_are_none(hass, entry, device, firmware):
+    """Without data the view is empty; missing resources map to None."""
     entry.add_to_hass(hass)
-    icom_device = {"deviceId": "102128202", "deviceType": "icom"}
-    bhc = MagicMock()
-    bhc.get_token = AsyncMock()
-    bhc.async_get_additional_heater_mode = AsyncMock(
-        return_value={"value": "auto", "allowedValues": ["off", "auto"]}
+    coordinator = BoschComModuleCoordinatorK40(
+        hass, _bhc_for(_make_k40_data()), device, firmware, entry, auth_provider=False
     )
-    bhc.async_get_silent_mode = AsyncMock(return_value={"value": "off"})
-    bhc.async_get_dhw_charge_duration = AsyncMock(return_value={"value": 60.0})
+    assert coordinator.extra_data == {}
 
-    coordinator = BoschComModuleCoordinatorIcom(
-        hass, bhc, icom_device, firmware, entry, auth_provider=False
+    coordinator.data = _make_k40_data()
+
+    assert coordinator.extra_data == {
+        "additional_heater": None,
+        "silent_mode": None,
+        "dhw_charge_duration": None,
+    }
+
+
+@pytest.mark.asyncio
+async def test_icom_extra_data_exposes_heat_curve_and_suwi(hass, entry, firmware):
+    """ICOM exposes its heat curve and SuWi threshold, not the K40 settings."""
+    entry.add_to_hass(hass)
+    coordinator = _icom_coordinator(hass, _bhc_for(None), firmware, entry)
+    coordinator.data = replace(
+        _make_k40_data(),
+        heating_circuits=[
+            {
+                "id": "/heatingCircuits/hc1",
+                "heatCurveMin": HEAT_CURVE_MIN,
+                "heatCurveMax": HEAT_CURVE_MAX,
+                "maxFlowTemp": MAX_FLOW,
+            }
+        ],
     )
-    assert hasattr(coordinator, "extra_data")
-    await coordinator._fetch_extra_endpoints()
 
-    for key in BoschComModuleCoordinatorIcom.EXTRA_KEYS:
-        assert coordinator.extra_data.get(key) is not None
+    extra = coordinator.extra_data
+
+    assert extra["hc1_heat_curve_min"] == HEAT_CURVE_MIN
+    assert extra["hc1_heat_curve_max"] == HEAT_CURVE_MAX
+    assert extra["hc1_suwi_threshold"] is None
+    assert "hc1_max_flow_temp" not in extra
+
+
+def _icom_coordinator(hass, bhc, firmware, entry):
+    """An icom coordinator on ``bhc``."""
+    return BoschComModuleCoordinatorIcom(
+        hass,
+        bhc,
+        {"deviceId": "102128202", "deviceType": "icom"},
+        firmware,
+        entry,
+        auth_provider=False,
+    )
 
 
 # ===================================================================
@@ -365,7 +411,6 @@ async def test_k40_coordinator_fetches_recordings(hass, entry, device, firmware)
     bhc.async_get_additional_heater_mode = AsyncMock(return_value={"value": "auto"})
     bhc.async_get_silent_mode = AsyncMock(return_value={"value": "off"})
     bhc.async_get_dhw_charge_duration = AsyncMock(return_value={"value": 60.0})
-    _mock_hc_tune(bhc)
     bhc.async_request_bulk = AsyncMock(side_effect=_bulk_response)
 
     coordinator = BoschComModuleCoordinatorK40(
@@ -392,7 +437,6 @@ async def test_k40_coordinator_recordings_rate_limited(hass, entry, device, firm
     bhc.async_get_additional_heater_mode = AsyncMock(return_value={"value": "auto"})
     bhc.async_get_silent_mode = AsyncMock(return_value={"value": "off"})
     bhc.async_get_dhw_charge_duration = AsyncMock(return_value={"value": 60.0})
-    _mock_hc_tune(bhc)
     bhc.async_request_bulk = AsyncMock(return_value={})
 
     coordinator = BoschComModuleCoordinatorK40(
@@ -420,7 +464,6 @@ async def test_k40_coordinator_recordings_failure_keeps_last_good(
     bhc.async_get_additional_heater_mode = AsyncMock(return_value={"value": "auto"})
     bhc.async_get_silent_mode = AsyncMock(return_value={"value": "off"})
     bhc.async_get_dhw_charge_duration = AsyncMock(return_value={"value": 60.0})
-    _mock_hc_tune(bhc)
     bhc.async_request_bulk = AsyncMock(side_effect=ApiError("network dead"))
 
     coordinator = BoschComModuleCoordinatorK40(
@@ -482,7 +525,6 @@ async def test_k40_coordinator_recordings_skips_future_slots(
     bhc.async_get_additional_heater_mode = AsyncMock(return_value={"value": "auto"})
     bhc.async_get_silent_mode = AsyncMock(return_value={"value": "off"})
     bhc.async_get_dhw_charge_duration = AsyncMock(return_value={"value": 60.0})
-    _mock_hc_tune(bhc)
     bhc.async_request_bulk = AsyncMock(side_effect=_bulk_response)
 
     coordinator = BoschComModuleCoordinatorK40(
@@ -1011,143 +1053,15 @@ def test_dhw_charge_duration_limits():
 
 
 # ===================================================================
-# Heating-circuit tune settings (HC_TUNE_ENDPOINTS)
+# Heating-circuit tune settings (HC_TUNE_FIELDS)
 # ===================================================================
-
-MAX_FLOW = {
-    "value": 35.0,
-    "writeable": 1,
-    "minValue": 25.0,
-    "maxValue": 45.0,
-    "stepSize": 1.0,
-}
-CONTROL_TYPE = {
-    "value": "wdcsimplified",
-    "writeable": 1,
-    "allowedValues": ["wdcsimplified", "wdcoptimized"],
-}
-
-
-def _k40_bhc():
-    """A K40 client mock whose HC tune getters report nothing."""
-    bhc = MagicMock()
-    bhc.get_token = AsyncMock()
-    bhc.async_update = AsyncMock(return_value=_make_k40_data())
-    bhc.async_get_additional_heater_mode = AsyncMock(return_value=None)
-    bhc.async_get_silent_mode = AsyncMock(return_value=None)
-    bhc.async_get_dhw_charge_duration = AsyncMock(return_value=None)
-    bhc.async_request_bulk = AsyncMock(return_value={})
-    _mock_hc_tune(bhc)
-    return bhc
-
-
-@pytest.mark.asyncio
-async def test_k40_coordinator_fetches_hc_tune(hass, entry, device, firmware):
-    """Each setting is read for hc1; one the device lacks is stored as None."""
-    entry.add_to_hass(hass)
-    bhc = _k40_bhc()
-    bhc.async_get_hc_max_flow_temp = AsyncMock(return_value=MAX_FLOW)
-    coordinator = BoschComModuleCoordinatorK40(
-        hass, bhc, device, firmware, entry, auth_provider=False
-    )
-
-    await coordinator._async_update_data()
-
-    for key in K40_HC_TUNE_KEYS:
-        getattr(bhc, HC_TUNE_ENDPOINTS[key][0]).assert_awaited_once_with(
-            "102128202", "hc1"
-        )
-    bhc.async_get_hc_heat_curve_min.assert_not_awaited()
-    bhc.async_get_hc_heat_curve_max.assert_not_awaited()
-    assert coordinator.extra_data["hc1_max_flow_temp"] == MAX_FLOW
-    assert coordinator.extra_data["hc1_eco"] is None
-
-
-@pytest.mark.asyncio
-async def test_k40_coordinator_hc_tune_rate_limited(
-    hass, entry, device, firmware, freezer
-):
-    """The settings are re-read only once HC_TUNE_POLL_INTERVAL has passed."""
-    entry.add_to_hass(hass)
-    bhc = _k40_bhc()
-    coordinator = BoschComModuleCoordinatorK40(
-        hass, bhc, device, firmware, entry, auth_provider=False
-    )
-
-    await coordinator._async_update_data()
-    freezer.tick(HC_TUNE_POLL_INTERVAL - timedelta(seconds=1))
-    await coordinator._async_update_data()
-    assert bhc.async_get_hc_max_flow_temp.await_count == 1
-
-    freezer.tick(timedelta(seconds=2))
-    await coordinator._async_update_data()
-    assert bhc.async_get_hc_max_flow_temp.await_count == 2
-
-
-@pytest.mark.asyncio
-async def test_k40_coordinator_hc_tune_failure_keeps_last_value(
-    hass, entry, device, firmware
-):
-    """A failing read keeps the last good value and retries on the next tick."""
-    entry.add_to_hass(hass)
-    bhc = _k40_bhc()
-    bhc.async_get_hc_max_flow_temp = AsyncMock(return_value=MAX_FLOW)
-    coordinator = BoschComModuleCoordinatorK40(
-        hass, bhc, device, firmware, entry, auth_provider=False
-    )
-    await coordinator._async_update_data()
-
-    _mock_hc_tune(bhc, side_effect=ApiError("boom"))
-    coordinator._last_hc_tune_fetch = None
-    await coordinator._async_update_data()
-    assert coordinator.extra_data["hc1_max_flow_temp"] == MAX_FLOW
-
-    # Every read failed, so the next tick tries again instead of waiting.
-    await coordinator._async_update_data()
-    assert bhc.async_get_hc_max_flow_temp.await_count == 2
-
-
-HEAT_CURVE_MIN = {"value": 22.0, "writeable": 1, "minValue": 20.0, "maxValue": 50.0}
-HEAT_CURVE_MAX = {"value": 50.0, "writeable": 1, "minValue": 20.0, "maxValue": 60.0}
-
-
-def _icom_coordinator(hass, bhc, firmware, entry):
-    """An icom coordinator on the shared HC tune client mock."""
-    return BoschComModuleCoordinatorIcom(
-        hass,
-        bhc,
-        {"deviceId": "102128202", "deviceType": "icom"},
-        firmware,
-        entry,
-        auth_provider=False,
-    )
-
-
-@pytest.mark.asyncio
-async def test_icom_coordinator_fetches_only_heat_curve_and_suwi(hass, entry, firmware):
-    """ICOM reads its three settings and spends no requests on the K40 rest."""
-    entry.add_to_hass(hass)
-    bhc = _k40_bhc()
-    bhc.async_get_hc_heat_curve_min = AsyncMock(return_value=HEAT_CURVE_MIN)
-    coordinator = _icom_coordinator(hass, bhc, firmware, entry)
-
-    await coordinator._fetch_hc_tune()
-
-    for key in ICOM_HC_TUNE_KEYS:
-        getattr(bhc, HC_TUNE_ENDPOINTS[key][0]).assert_awaited_once_with(
-            "102128202", "hc1"
-        )
-    for key in set(K40_HC_TUNE_KEYS) - set(ICOM_HC_TUNE_KEYS):
-        getattr(bhc, HC_TUNE_ENDPOINTS[key][0]).assert_not_awaited()
-        assert key not in coordinator.extra_data
-    assert coordinator.extra_data["hc1_heat_curve_min"] == HEAT_CURVE_MIN
 
 
 @pytest.mark.asyncio
 async def test_icom_coordinator_set_heat_curve(hass, entry, firmware):
     """A heat-curve write on ICOM goes through the typed library setter."""
     entry.add_to_hass(hass)
-    bhc = _k40_bhc()
+    bhc = _bhc_for(None)
     bhc.async_set_hc_heat_curve_min = AsyncMock()
     coordinator = _icom_coordinator(hass, bhc, firmware, entry)
     coordinator.async_request_refresh = AsyncMock()
@@ -1159,21 +1073,20 @@ async def test_icom_coordinator_set_heat_curve(hass, entry, firmware):
 
 
 @pytest.mark.asyncio
-async def test_k40_coordinator_set_hc_tune(hass, entry, device, firmware):
-    """A write uses the typed setter and forces a re-read on the refresh."""
+@pytest.mark.parametrize("hc_id", ["hc1", "hc2"])
+async def test_k40_coordinator_set_hc_tune(hass, entry, device, firmware, hc_id):
+    """A write targets the circuit in the key and refreshes."""
     entry.add_to_hass(hass)
-    bhc = _k40_bhc()
+    bhc = _bhc_for(None)
     bhc.async_set_hc_max_flow_temp = AsyncMock()
     coordinator = BoschComModuleCoordinatorK40(
         hass, bhc, device, firmware, entry, auth_provider=False
     )
-    await coordinator._async_update_data()
     coordinator.async_request_refresh = AsyncMock()
 
-    await coordinator.async_set_hc_tune("hc1_max_flow_temp", 40.0)
+    await coordinator.async_set_hc_tune(f"{hc_id}_max_flow_temp", 40.0)
 
-    bhc.async_set_hc_max_flow_temp.assert_awaited_once_with("102128202", "hc1", 40.0)
-    assert coordinator._last_hc_tune_fetch is None
+    bhc.async_set_hc_max_flow_temp.assert_awaited_once_with("102128202", hc_id, 40.0)
     coordinator.async_request_refresh.assert_awaited_once()
 
 
@@ -1181,7 +1094,7 @@ async def test_k40_coordinator_set_hc_tune(hass, entry, device, firmware):
 async def test_k40_coordinator_set_hc_tune_error(hass, entry, device, firmware):
     """A refused write surfaces as HomeAssistantError and refreshes nothing."""
     entry.add_to_hass(hass)
-    bhc = _k40_bhc()
+    bhc = _bhc_for(None)
     bhc.async_put_hc_control_type = AsyncMock(side_effect=ApiError("refused"))
     coordinator = BoschComModuleCoordinatorK40(
         hass, bhc, device, firmware, entry, auth_provider=False
@@ -1218,7 +1131,7 @@ def test_hc_tune_number_uses_device_limits():
         extra_data={"hc1_max_flow_temp": MAX_FLOW, "hc1_eco": eco}
     )
 
-    numbers = {n.translation_key: n for n in _build_k40_hc_tune_numbers(coordinator)}
+    numbers = {n._key: n for n in _build_k40_hc_tune_numbers(coordinator)}
 
     assert set(numbers) == {"hc1_max_flow_temp", "hc1_eco"}
     max_flow = numbers["hc1_max_flow_temp"]
@@ -1237,7 +1150,7 @@ def test_hc_tune_number_heat_curve():
         }
     )
 
-    numbers = {n.translation_key: n for n in _build_k40_hc_tune_numbers(coordinator)}
+    numbers = {n._key: n for n in _build_k40_hc_tune_numbers(coordinator)}
 
     assert set(numbers) == {"hc1_heat_curve_min", "hc1_heat_curve_max"}
     base = numbers["hc1_heat_curve_min"]
@@ -1301,9 +1214,7 @@ async def test_hc_control_type_select_for_hc2():
             "hc2_control_type": {**CONTROL_TYPE, "value": "wdcoptimized"},
         }
     )
-    selects = {
-        s.translation_key: s for s in _build_k40_hc_control_type_selects(coordinator)
-    }
+    selects = {s._key: s for s in _build_k40_hc_control_type_selects(coordinator)}
 
     assert set(selects) == {"hc1_control_type", "hc2_control_type"}
     hc2 = selects["hc2_control_type"]
@@ -1319,71 +1230,34 @@ async def test_hc_control_type_select_for_hc2():
 def test_hc_tune_number_for_hc2():
     """The hc2 curve parameter becomes its own number."""
     coordinator = _mock_coordinator(extra_data={"hc2_max_flow_temp": MAX_FLOW})
-    numbers = {n.translation_key: n for n in _build_k40_hc_tune_numbers(coordinator)}
+    numbers = {n._key: n for n in _build_k40_hc_tune_numbers(coordinator)}
 
     assert set(numbers) == {"hc2_max_flow_temp"}
     assert numbers["hc2_max_flow_temp"].unique_id == "102128202-hc2_max_flow_temp"
     assert numbers["hc2_max_flow_temp"].native_value == 35.0
 
 
-def _k40_data_with_circuits(*circuits):
-    """A K40 payload reporting the given heating circuits."""
-    return replace(
-        _make_k40_data(),
-        heating_circuits=[{"id": f"/heatingCircuits/{c}"} for c in circuits],
+def test_hc_tune_entities_name_their_circuit():
+    """One translation per setting; the circuit number is a placeholder."""
+    coordinator = _mock_coordinator(
+        extra_data={
+            "hc3_max_flow_temp": MAX_FLOW,
+            "hc3_control_type": CONTROL_TYPE,
+        }
     )
+    [number] = _build_k40_hc_tune_numbers(coordinator)
+    [select] = _build_k40_hc_control_type_selects(coordinator)
+
+    assert number.translation_key == "hc_tune_max_flow_temp"
+    assert number.translation_placeholders == {"number": "3"}
+    assert number.unique_id == "102128202-hc3_max_flow_temp"
+    assert select.translation_key == "hc_tune_control_type"
+    assert select.translation_placeholders == {"number": "3"}
+    assert select.unique_id == "102128202-hc3_control_type"
 
 
-def _k40_coordinator_for_circuits(hass, entry, device, firmware, *circuits):
-    """A K40 coordinator whose gateway reports ``circuits``."""
-    bhc = MagicMock()
-    bhc.get_token = AsyncMock()
-    bhc.async_update = AsyncMock(return_value=_k40_data_with_circuits(*circuits))
-    bhc.async_get_additional_heater_mode = AsyncMock(return_value=None)
-    bhc.async_get_silent_mode = AsyncMock(return_value=None)
-    bhc.async_get_dhw_charge_duration = AsyncMock(return_value=None)
-    bhc.async_request_bulk = AsyncMock(return_value={})
-    _mock_hc_tune(bhc)
-    coordinator = BoschComModuleCoordinatorK40(
-        hass, bhc, device, firmware, entry, auth_provider=False
-    )
-    return coordinator, bhc
-
-
-@pytest.mark.asyncio
-async def test_k40_coordinator_skips_circuits_the_gateway_does_not_report(
-    hass, entry, device, firmware
-):
-    """Tune keys are only fetched for the circuits the gateway lists."""
-    entry.add_to_hass(hass)
-    coordinator, bhc = _k40_coordinator_for_circuits(
-        hass, entry, device, firmware, "hc1"
-    )
-
-    await coordinator._async_update_data()
-
-    assert [
-        call.args[1] for call in bhc.async_get_hc_max_flow_temp.await_args_list
-    ] == ["hc1"]
-    assert [call.args[1] for call in bhc.async_get_hc_control_type.await_args_list] == [
-        "hc1"
-    ]
-
-
-@pytest.mark.asyncio
-async def test_k40_coordinator_fetches_hc2_when_reported(hass, entry, device, firmware):
-    """A gateway with a radiator circuit gets the hc2 tune keys too."""
-    entry.add_to_hass(hass)
-    coordinator, bhc = _k40_coordinator_for_circuits(
-        hass, entry, device, firmware, "hc1", "hc2"
-    )
-
-    await coordinator._async_update_data()
-
-    assert [
-        call.args[1] for call in bhc.async_get_hc_max_flow_temp.await_args_list
-    ] == ["hc1", "hc2"]
-    assert [call.args[1] for call in bhc.async_get_hc_control_type.await_args_list] == [
-        "hc1",
-        "hc2",
-    ]
+def test_hc_tune_builders_ignore_the_other_extra_keys():
+    """additional_heater, silent_mode and dhw_charge_duration are no circuit."""
+    coordinator = _mock_coordinator()
+    assert _build_k40_hc_tune_numbers(coordinator) == []
+    assert _build_k40_hc_control_type_selects(coordinator) == []

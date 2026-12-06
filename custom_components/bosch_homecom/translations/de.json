@@ -285,11 +285,8 @@
       "pool_additional_heater_mode": {
         "name": "Pool Zuheizer"
       },
-      "hc1_control_type": {
-        "name": "Heizkreis 1 Regelungsart"
-      },
-      "hc2_control_type": {
-        "name": "Heizkreis 2 Regelungsart"
+      "hc_tune_control_type": {
+        "name": "Heizkreis {number} Regelungsart"
       },
       "hc_switch_program": {
         "name": "{circuit} Schaltprogramm"
@@ -905,35 +902,23 @@
       "pool_setpoint_temp": {
         "name": "Pool Sollwert"
       },
-      "hc1_max_flow_temp": {
-        "name": "Heizkreis 1 max. Vorlauftemperatur"
+      "hc_tune_max_flow_temp": {
+        "name": "Heizkreis {number} max. Vorlauftemperatur"
       },
-      "hc1_suwi_threshold": {
-        "name": "Heizkreis 1 Sommer/Winter-Schwelle"
+      "hc_tune_suwi_threshold": {
+        "name": "Heizkreis {number} Sommer/Winter-Schwelle"
       },
-      "hc1_comfort2": {
-        "name": "Heizkreis 1 Komfort-Sollwert"
+      "hc_tune_comfort2": {
+        "name": "Heizkreis {number} Komfort-Sollwert"
       },
-      "hc1_eco": {
-        "name": "Heizkreis 1 Eco-Sollwert"
+      "hc_tune_eco": {
+        "name": "Heizkreis {number} Eco-Sollwert"
       },
-      "hc2_max_flow_temp": {
-        "name": "Heizkreis 2 max. Vorlauftemperatur"
+      "hc_tune_heat_curve_min": {
+        "name": "Heizkreis {number} Heizkurve Fußpunkt"
       },
-      "hc2_suwi_threshold": {
-        "name": "Heizkreis 2 Sommer/Winter-Schwelle"
-      },
-      "hc2_comfort2": {
-        "name": "Heizkreis 2 Komfort-Sollwert"
-      },
-      "hc2_eco": {
-        "name": "Heizkreis 2 Eco-Sollwert"
-      },
-      "hc1_heat_curve_min": {
-        "name": "Heizkreis 1 Heizkurve Fußpunkt"
-      },
-      "hc1_heat_curve_max": {
-        "name": "Heizkreis 1 Heizkurve Endpunkt"
+      "hc_tune_heat_curve_max": {
+        "name": "Heizkreis {number} Heizkurve Endpunkt"
       },
       "bacon_on_timer": {
         "name": "Einschalten nach"
