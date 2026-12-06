@@ -15,6 +15,7 @@ from custom_components.bosch_homecom.climate import (
 )
 from custom_components.bosch_homecom.coordinator import (
     BoschComModuleCoordinatorIcom,
+    BoschComModuleCoordinatorK40,
     BoschComModuleCoordinatorRrc2,
 )
 from custom_components.bosch_homecom.sensor import BoschComSensorHc
@@ -195,6 +196,49 @@ def _make_icom_coordinator(suwi=None, operation_mode="auto"):
     return coordinator
 
 
+def _make_k40_real_coordinator(
+    operation_mode="auto", suwi="forced", heatcool="heating"
+):
+    """Create a real K40 coordinator with a single hc1 circuit.
+
+    Built on the real class (not MagicMock) so the isinstance check in
+    async_set_temperature is exercised, mirroring ``_make_icom_coordinator``.
+    """
+    hc1 = {
+        "id": "/heatingCircuits/hc1",
+        "operationMode": {"value": operation_mode},
+        "currentSuWiMode": {"value": suwi},
+        "heatCoolMode": {"value": heatcool},
+        "currentRoomSetpoint": {"value": 21, "unitOfMeasure": "C"},
+    }
+    coordinator = object.__new__(BoschComModuleCoordinatorK40)
+    coordinator.unique_id = "k40123"
+    coordinator.device_info = {"identifiers": {("bosch_homecom", "k40123")}}
+    coordinator.bhc = AsyncMock()
+    coordinator.async_request_refresh = AsyncMock()
+    coordinator.device = {"deviceId": "k40123", "deviceType": "k40"}
+    coordinator.data = BHCDeviceK40(
+        device="k40123",
+        firmware=[],
+        notifications=[],
+        holiday_mode=None,
+        away_mode=None,
+        power_limitation=None,
+        outdoor_temp=None,
+        heat_sources=None,
+        dhw_circuits=None,
+        heating_circuits=[hc1],
+        ventilation=None,
+        zones=None,
+        flame_indication=None,
+        energy_history=None,
+        hourly_energy_history=None,
+        indoor_humidity=None,
+        devices=None,
+    )
+    return coordinator
+
+
 def _make_climate(coordinator):
     """Build the climate entity, stubbing HA state writes."""
     climate = BoschComK40Climate(coordinator=coordinator, field="hc1")
@@ -202,19 +246,33 @@ def _make_climate(coordinator):
     return climate
 
 
-async def test_set_temperature_heating_uses_manual_setpoint():
-    """In heating mode the manual room setpoint endpoint is used."""
-    coordinator = _make_k40_coordinator(suwi="forced", heatcool="heating")
+async def test_set_temperature_heating_uses_temporary_setpoint():
+    """K40 in auto writes temporaryRoomSetpoint; manualRoomSetpoint 404s."""
+    coordinator = _make_k40_real_coordinator(operation_mode="auto")
     climate = _make_climate(coordinator)
 
     await climate.async_set_temperature(temperature=21)
 
-    coordinator.bhc.async_set_hc_manual_room_setpoint.assert_awaited_once_with(
+    coordinator.bhc.async_set_hc_temporary_room_setpoint.assert_awaited_once_with(
         "k40123", "hc1", 21
     )
+    coordinator.bhc.async_set_hc_manual_room_setpoint.assert_not_awaited()
     coordinator.bhc.async_set_hc_cooling_room_temp_setpoint.assert_not_awaited()
     assert climate._attr_native_target_temperature == 21
     coordinator.async_request_refresh.assert_awaited_once()
+
+
+async def test_set_temperature_heating_manual_uses_manual_setpoint():
+    """A circuit in manual operation keeps manualRoomSetpoint (no schedule)."""
+    coordinator = _make_k40_real_coordinator(operation_mode="manual")
+    climate = _make_climate(coordinator)
+
+    await climate.async_set_temperature(temperature=22)
+
+    coordinator.bhc.async_set_hc_manual_room_setpoint.assert_awaited_once_with(
+        "k40123", "hc1", 22
+    )
+    coordinator.bhc.async_set_hc_temporary_room_setpoint.assert_not_awaited()
 
 
 async def test_set_temperature_cooling_uses_cooling_setpoint():
