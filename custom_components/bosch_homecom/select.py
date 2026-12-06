@@ -259,7 +259,7 @@ async def async_setup_entry(
                     )
                 )
             if isinstance(coordinator, BoschComModuleCoordinatorK40):
-                entities.extend(_build_k40_hc_control_type_select(coordinator))
+                entities.extend(_build_k40_hc_control_type_selects(coordinator))
 
     async_add_entities(entities)
 
@@ -1453,20 +1453,28 @@ class BoschComK40ExtraSelect(CoordinatorEntity, SelectEntity):
         self.async_write_ha_state()
 
 
-def _build_k40_hc_control_type_select(
+def _build_k40_hc_control_type_selects(
     coordinator: BoschComModuleCoordinatorK40,
 ) -> list:
-    """The hc1 controlType select, when the device reports it as writable."""
-    data = coordinator.extra_data.get("hc1_control_type")
-    if not (
-        isinstance(data, dict) and data.get("writeable") and data.get("allowedValues")
-    ):
-        return []
-    return [
-        BoschComK40HcControlTypeSelect(
-            coordinator, allowed_values=list(data["allowedValues"])
+    """The controlType select of each circuit the device reports as writable."""
+    entities = []
+    for hc_id in ("hc1", "hc2"):
+        key = f"{hc_id}_control_type"
+        data = coordinator.extra_data.get(key)
+        if not (
+            isinstance(data, dict)
+            and data.get("writeable")
+            and data.get("allowedValues")
+        ):
+            continue
+        entities.append(
+            BoschComK40HcControlTypeSelect(
+                coordinator,
+                hc_id=hc_id,
+                allowed_values=list(data["allowedValues"]),
+            )
         )
-    ]
+    return entities
 
 
 class BoschComK40HcControlTypeSelect(CoordinatorEntity, SelectEntity):
@@ -1475,31 +1483,34 @@ class BoschComK40HcControlTypeSelect(CoordinatorEntity, SelectEntity):
     _attr_has_entity_name = True
     _attr_should_poll = False
     _attr_entity_category = EntityCategory.CONFIG
-    _attr_translation_key = "hc1_control_type"
 
     def __init__(
         self,
         coordinator: BoschComModuleCoordinatorK40,
         *,
+        hc_id: str,
         allowed_values: list[str],
     ) -> None:
         """Initialize."""
         super().__init__(coordinator)
+        self._hc_id = hc_id
+        self._key = f"{hc_id}_control_type"
+        self._attr_translation_key = self._key
         self._attr_device_info = coordinator.device_info
-        self._attr_unique_id = f"{coordinator.unique_id}-hc1_control_type"
+        self._attr_unique_id = f"{coordinator.unique_id}-{self._key}"
         self._attr_options = allowed_values
 
     @property
     def current_option(self) -> str | None:
         """Return current control type."""
-        data = self.coordinator.extra_data.get("hc1_control_type")
+        data = self.coordinator.extra_data.get(self._key)
         if isinstance(data, dict):
             return data.get("value")
         return None
 
     async def async_select_option(self, option: str) -> None:
         """Write control type."""
-        await self.coordinator.async_set_hc_tune("hc1_control_type", option)
+        await self.coordinator.async_set_hc_tune(self._key, option)
 
     @callback
     def _handle_coordinator_update(self) -> None:

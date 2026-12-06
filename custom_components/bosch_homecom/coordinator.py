@@ -458,6 +458,10 @@ class _K40ExtraEndpointsMixin:
     EXTRA_KEYS = ("additional_heater", "silent_mode", "dhw_charge_duration")
     # Which HC_TUNE_ENDPOINTS settings to fetch; none by default.
     HC_TUNE_KEYS: tuple[str, ...] = ()
+    # Circuits this coordinator may poll beyond the base hc1. A K40 with a
+    # radiator loop sets ("hc1", "hc2"); a circuit is still only fetched when
+    # the gateway reports it in ``heating_circuits``.
+    HC_TUNE_CIRCUITS: tuple[str, ...] = ("hc1",)
 
     def __init__(self, *args, **kwargs) -> None:
         """Initialize coordinator with the extra-endpoint cache."""
@@ -478,6 +482,10 @@ class _K40ExtraEndpointsMixin:
     async def _async_update_data(self):
         """Update via library, then fetch the standalone endpoints."""
         data = await super()._async_update_data()
+        # Home Assistant assigns self.data only after this returns, so
+        # publish the fresh payload now: the circuit gating in _fetch_hc_tune
+        # reads the current heating-circuit list from it.
+        self.data = data
         await self._fetch_extra_endpoints()
         await self._fetch_hc_tune()
         await self._fetch_recordings()
@@ -511,6 +519,37 @@ class _K40ExtraEndpointsMixin:
                 continue
             self.extra_data[key] = result if result else None
 
+    def _available_hc_ids(self) -> set[str]:
+        """Circuit ids the gateway reports, e.g. ``{"hc1", "hc2"}``."""
+        ids: set[str] = set()
+        for entry in getattr(self.data, "heating_circuits", None) or []:
+            ident = entry.get("id") if isinstance(entry, dict) else None
+            if ident:
+                ids.add(str(ident).rstrip("/").rsplit("/", 1)[-1])
+        return ids
+
+    def _hc_tune_keys(self) -> tuple[str, ...]:
+        """The HC tune keys to fetch.
+
+        The base ``HC_TUNE_KEYS`` are always fetched. Each extra circuit in
+        ``HC_TUNE_CIRCUITS`` is added only when the gateway reports it, so a
+        single-circuit K40 spends no request on hc2 every poll.
+        """
+        extra = [
+            circuit
+            for circuit in self.HC_TUNE_CIRCUITS
+            if circuit != "hc1" and circuit in self._available_hc_ids()
+        ]
+        if not extra:
+            return self.HC_TUNE_KEYS
+        keys = list(self.HC_TUNE_KEYS)
+        for circuit in extra:
+            for key in self.HC_TUNE_KEYS:
+                expanded = f"{circuit}_{key.split('_', 1)[1]}"
+                if expanded in HC_TUNE_ENDPOINTS:
+                    keys.append(expanded)
+        return tuple(keys)
+
     async def _fetch_hc_tune(self) -> None:
         """Fetch the HC_TUNE_ENDPOINTS settings, rate-limited.
 
@@ -529,10 +568,12 @@ class _K40ExtraEndpointsMixin:
             return
 
         answered = False
-        for key in self.HC_TUNE_KEYS:
+        for key in self._hc_tune_keys():
             getter = HC_TUNE_ENDPOINTS[key][0]
+            # Keys are "<hc_id>_<setting>"; the circuit is the first segment.
+            hc_id = key.split("_", 1)[0]
             try:
-                result = await getattr(self.bhc, getter)(self.unique_id, "hc1")
+                result = await getattr(self.bhc, getter)(self.unique_id, hc_id)
             except (
                 ApiError,
                 InvalidSensorDataError,
@@ -559,8 +600,9 @@ class _K40ExtraEndpointsMixin:
         the device accepted rather than the value from up to 15 minutes ago.
         """
         setter = HC_TUNE_ENDPOINTS[key][1]
+        hc_id = key.split("_", 1)[0]
         try:
-            await getattr(self.bhc, setter)(self.unique_id, "hc1", value)
+            await getattr(self.bhc, setter)(self.unique_id, hc_id, value)
         except (ApiError, NotRespondingError, RetryError, TimeoutError) as err:
             raise HomeAssistantError(f"Could not set {key} to {value}: {err}") from err
         self._last_hc_tune_fetch = None
@@ -948,6 +990,7 @@ class BoschComModuleCoordinatorK40(
     """
 
     HC_TUNE_KEYS = K40_HC_TUNE_KEYS
+    HC_TUNE_CIRCUITS = ("hc1", "hc2")
 
     def __init__(
         self,
@@ -1054,6 +1097,11 @@ class BoschComModuleCoordinatorK40(
         # to be invoked here or the additionalHeater / silentMode /
         # dhwChargeDuration entities and the recordings would silently stop
         # updating whenever local access is enabled. All cache on failure.
+        #
+        # Publish the fresh payload first: the circuit gating in _fetch_hc_tune
+        # reads the heating-circuit list from it, and Home Assistant assigns
+        # ``self.data`` only after this method returns.
+        self.data = data
         await self._fetch_extra_endpoints()
         await self._fetch_hc_tune()
         await self._fetch_recordings()

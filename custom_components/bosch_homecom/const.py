@@ -276,6 +276,20 @@ HC_TUNE_ENDPOINTS: dict[str, tuple[str, str]] = {
     ),
 }
 
+# The radiator circuit (hc2, usually behind an MM100 mixing module) accepts the
+# same tune endpoints as hc1. A circuit is only polled when the gateway reports
+# it (see HC_TUNE_CIRCUITS); a gateway without hc2 answers 403/404 there, so no
+# entity appears on those installations.
+for _hc in ("hc2",):
+    for _suffix in (
+        "max_flow_temp",
+        "suwi_threshold",
+        "control_type",
+        "comfort2",
+        "eco",
+    ):
+        HC_TUNE_ENDPOINTS[f"{_hc}_{_suffix}"] = HC_TUNE_ENDPOINTS[f"hc1_{_suffix}"]
+
 K40_HC_TUNE_KEYS = (
     "hc1_max_flow_temp",
     "hc1_suwi_threshold",
