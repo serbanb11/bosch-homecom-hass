@@ -183,7 +183,13 @@ async def async_get_config_entry_diagnostics(
             )
         else:
             entry = {
-                "devices": device,
+                # Same masking as the entry info: the id is the gateway's
+                # identity on Bosch's backend (#252).
+                "devices": (
+                    {**device, "deviceId": _mask_serial(str(device["deviceId"]))}
+                    if "deviceId" in device
+                    else device
+                ),
                 "firmwares": getattr(data, "firmware", {}),
                 "notifications": getattr(data, "notifications", []),
                 # (mantém a grafia para compatibilidade)

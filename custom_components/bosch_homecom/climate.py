@@ -36,6 +36,7 @@ from .coordinator import (
     BoschComModuleCoordinatorRac,
     BoschComModuleCoordinatorRrc2,
 )
+from .local_sensor import _state_values
 from .temperature_compat import ClimateTemperatureCompat
 
 PARALLEL_UPDATES = 1
@@ -543,7 +544,13 @@ class BoschComK40Climate(CoordinatorEntity, ClimateTemperatureCompat, ClimateEnt
                             self._attr_hvac_action = HVACAction.COOLING
                 case "currentRoomSetpoint":
                     setpoint = heating_circuits[key]
-                    self._attr_native_target_temperature = setpoint["value"]
+                    value = setpoint["value"]
+                    # A setback level switched off makes the circuit report
+                    # its OFF marker (0.0) here during that period (#252):
+                    # no target, rather than 0 °C.
+                    self._attr_native_target_temperature = (
+                        None if value in _state_values(setpoint.get("state")) else value
+                    )
                     self._attr_native_temperature_unit = _parse_temp_unit(
                         setpoint.get("unitOfMeasure")
                     )

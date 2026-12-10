@@ -1174,6 +1174,64 @@ async def test_hc_tune_number_set_value():
     coordinator.async_set_hc_tune.assert_awaited_once_with("hc1_max_flow_temp", 40.0)
 
 
+# The setback level as a K40 reports it with OFF set in the app (#252): the
+# value is the OFF marker, outside its own range.
+ECO_OFF = {
+    "value": 0.0,
+    "writeable": 1,
+    "minValue": 15.0,
+    "maxValue": 15.0,
+    "unitOfMeasure": "C",
+    "state": [{"off": 0.0}],
+}
+
+
+def test_hc_tune_number_follows_the_device_range():
+    """eco max tracks comfort2 - 0.5, so the range is read on every update."""
+    eco = {**ECO_OFF, "value": 15.0}
+    extra = {"hc1_eco": eco}
+    coordinator = _mock_coordinator(extra_data=extra)
+    [number] = _build_k40_hc_tune_numbers(coordinator)
+    assert number.native_max_value == 15.0
+
+    extra["hc1_eco"] = {**eco, "maxValue": 20.5}
+
+    assert number.native_max_value == 20.5
+
+
+def test_hc_tune_number_off_extends_the_range():
+    """The OFF marker becomes the lowest value and reads back as itself."""
+    coordinator = _mock_coordinator(extra_data={"hc1_eco": ECO_OFF})
+    [number] = _build_k40_hc_tune_numbers(coordinator)
+
+    assert number.native_min_value == 0.0
+    assert number.native_max_value == 15.0
+    assert number.native_value == 0.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("value", "written"), [(0.0, 0.0), (7.5, 0.0), (14.5, 0.0), (15.0, 15.0)]
+)
+async def test_hc_tune_number_below_minimum_writes_off(value, written):
+    """As in the app: OFF, then minValue..maxValue; in between means OFF."""
+    coordinator = _mock_coordinator(extra_data={"hc1_eco": {**ECO_OFF, "value": 15}})
+    [number] = _build_k40_hc_tune_numbers(coordinator)
+
+    await number.async_set_native_value(value)
+
+    coordinator.async_set_hc_tune.assert_awaited_once_with("hc1_eco", written)
+
+
+def test_hc_tune_number_ignores_a_marker_inside_the_range():
+    """Only a marker below minValue is an OFF the range can reach down to."""
+    data = {**MAX_FLOW, "state": [{"off": 30.0}]}
+    coordinator = _mock_coordinator(extra_data={"hc1_max_flow_temp": data})
+    [number] = _build_k40_hc_tune_numbers(coordinator)
+
+    assert number.native_min_value == 25.0
+
+
 @pytest.mark.parametrize(
     "data",
     [

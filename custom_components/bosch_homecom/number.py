@@ -28,6 +28,7 @@ from .coordinator import (
     BoschComModuleCoordinatorK40,
     BoschComModuleCoordinatorRrc2,
 )
+from .local_sensor import _state_values
 
 PARALLEL_UPDATES = 1
 
@@ -944,11 +945,60 @@ class BoschComK40HcTuneNumber(CoordinatorEntity, NumberEntity):
         self._attr_native_max_value = max_value
         self._attr_native_step = step
 
+    def _data(self) -> dict | None:
+        data = self.coordinator.extra_data.get(self._key)
+        return data if isinstance(data, dict) else None
+
+    def _device_limit(self, field: str) -> float | None:
+        """The device's current ``minValue``/``maxValue``.
+
+        Read on every update, not kept from setup: the levels bound each other
+        (eco max = comfort2 - 0.5, comfort2 min = eco + 0.5, #252).
+        """
+        data = self._data()
+        try:
+            return float(data[field]) if data else None
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    def _off_value(self) -> float | None:
+        """The value the device marks as OFF, when it lies below the range.
+
+        A setback level reports ``"state": [{"off": 0.0}]`` and value 0.0 when
+        it is switched off, outside its own minValue (#252).
+        """
+        data = self._data()
+        low = self._device_limit("minValue")
+        if data is None or low is None:
+            return None
+        offs = [
+            float(value)
+            for value in _state_values(data.get("state"))
+            if isinstance(value, (int, float)) and not isinstance(value, bool)
+        ]
+        below = [value for value in offs if value < low]
+        return max(below) if below else None
+
+    @property
+    def native_min_value(self) -> float:
+        """Lowest settable value: the OFF marker if there is one, else minValue."""
+        off = self._off_value()
+        if off is not None:
+            return off
+        low = self._device_limit("minValue")
+        return self._attr_native_min_value if low is None else low
+
+    @property
+    def native_max_value(self) -> float:
+        """Highest settable value, as the device reports it now."""
+        high = self._device_limit("maxValue")
+        return self._attr_native_max_value if high is None else high
+
     @property
     def native_value(self) -> float | None:
-        """Return current value."""
-        data = self.coordinator.extra_data.get(self._key)
-        if not isinstance(data, dict):
+        """Return current value (the OFF marker itself when switched off)."""
+        data = self._data()
+        if data is None:
             return None
         try:
             return float(data["value"])
@@ -956,7 +1006,14 @@ class BoschComK40HcTuneNumber(CoordinatorEntity, NumberEntity):
             return None
 
     async def async_set_native_value(self, value: float) -> None:
-        """Write the value to the device."""
+        """Write the value; anything below the device's minimum switches OFF.
+
+        That mirrors the app, which offers OFF and then minValue..maxValue.
+        """
+        off = self._off_value()
+        low = self._device_limit("minValue")
+        if off is not None and low is not None and value < low:
+            value = off
         await self.coordinator.async_set_hc_tune(self._key, float(value))
 
     @callback

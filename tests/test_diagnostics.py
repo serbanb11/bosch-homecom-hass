@@ -93,7 +93,7 @@ async def test_diagnostics_dump_heating_system_payloads(hass):
     entry.runtime_data = [
         SimpleNamespace(
             data=SimpleNamespace(
-                device={"deviceId": "123", "deviceType": "k30"},
+                device={"deviceId": "101912345", "deviceType": "k30"},
                 firmware={"value": "1.0.0"},
                 notifications=[],
                 heat_sources={"pumpType": {"value": "hp"}},
@@ -120,7 +120,8 @@ async def test_diagnostics_dump_heating_system_payloads(hass):
     assert k30["dhw_circuits"] == [{"id": "/dhwCircuits/dhw1"}]
     assert k30["heat_sources"] == {"pumpType": {"value": "hp"}}
     assert k30["ventilation"] is None
-    # The thermostat list must not overwrite the device info under "devices".
-    assert k30["devices"] == {"deviceId": "123", "deviceType": "k30"}
+    # The thermostat list must not overwrite the device info under "devices",
+    # and the gateway id is masked as in the entry info (#252).
+    assert k30["devices"] == {"deviceId": "1019***", "deviceType": "k30"}
     assert k30["thermostat_devices"] == [{"id": "/devices/thermostat1"}]
     assert "heating_circuits" not in rac

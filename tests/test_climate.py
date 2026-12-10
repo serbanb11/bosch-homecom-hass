@@ -432,6 +432,36 @@ def test_k40_room_temperature_still_uses_room_temp_key():
     assert climate.native_current_temperature == 20.5
 
 
+def test_k40_target_is_none_when_setpoint_is_off():
+    """A setback switched off reports its OFF marker: no target, not 0 °C (#252)."""
+    coordinator = _make_k40_coordinator(suwi="forced", heatcool="heating")
+    coordinator.data.heating_circuits[0]["currentRoomSetpoint"] = {
+        "value": 0.0,
+        "unitOfMeasure": "C",
+        "state": [{"off": 0.0}],
+    }
+    climate = _make_climate(coordinator)
+
+    climate.set_attr()
+
+    assert climate.target_temperature is None
+
+
+def test_k40_target_ignores_off_marker_for_a_real_setpoint():
+    """The same payload with a real setpoint still reports it."""
+    coordinator = _make_k40_coordinator(suwi="forced", heatcool="heating")
+    coordinator.data.heating_circuits[0]["currentRoomSetpoint"] = {
+        "value": 20.5,
+        "unitOfMeasure": "C",
+        "state": [{"off": 0.0}],
+    }
+    climate = _make_climate(coordinator)
+
+    climate.set_attr()
+
+    assert climate.target_temperature == 20.5
+
+
 async def test_set_hvac_mode_off_uses_suwi_switch():
     """OFF writes the writable SuWi switch setting, not operationMode.
 
